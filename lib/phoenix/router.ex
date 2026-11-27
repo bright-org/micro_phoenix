@@ -178,6 +178,19 @@ defmodule Phoenix.Router do
           plug.call(conn, plug.init([]))
         end
 
+      {:live, module, path_params, pipeline_name} ->
+        conn =
+          conn
+          |> Map.put(:path_params, path_params)
+          |> Map.put(:params, Map.merge(conn.params, path_params))
+          |> run_pipeline(pipelines, pipeline_name, router)
+
+        if conn.halted do
+          conn
+        else
+          Phoenix.LiveView.Plug.render(conn, module)
+        end
+
       :error ->
         conn
         |> Plug.Conn.send_resp(404, "Not Found")
@@ -223,6 +236,12 @@ defmodule Phoenix.Router do
       {:forward, pattern, plug, _action, _alias, pipeline} ->
         case match_path(pattern, path) do
           {:ok, path_params} -> {:forward, plug, path_params, pipeline}
+          :error -> false
+        end
+
+      {:live, pattern, module, _action, _alias, pipeline} ->
+        case match_path(pattern, path) do
+          {:ok, path_params} -> {:live, module, path_params, pipeline}
           :error -> false
         end
 
