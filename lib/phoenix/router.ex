@@ -239,9 +239,9 @@ defmodule Phoenix.Router do
           :error -> false
         end
 
-      {:live, pattern, module, _action, _alias, pipeline} ->
+      {:live, pattern, module, _action, alias, pipeline} ->
         case match_path(pattern, path) do
-          {:ok, path_params} -> {:live, module, path_params, pipeline}
+          {:ok, path_params} -> {:live, expand_controller(module, alias), path_params, pipeline}
           :error -> false
         end
 

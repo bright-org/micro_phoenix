@@ -28,7 +28,12 @@ defmodule Phoenix.LiveView.Plug do
   end
 
   defp request_url(conn) do
-    host = List.to_string(:inet.ntoa(elem(conn.host, 0)))
+    host =
+      case conn.host do
+        host when is_binary(host) -> host
+        {a, b, c, d} -> List.to_string(:inet.ntoa({a, b, c, d}))
+      end
+
     base = "http://#{host}:#{conn.port}#{conn.request_path}"
 
     case conn.query_string do
