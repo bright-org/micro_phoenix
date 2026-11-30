@@ -18,7 +18,8 @@ defmodule Phoenix.WebSocket do
         if allowed_origin?(headers, opts) do
           initial_socket = %Phoenix.Socket{
             transport_pid: self(),
-            pubsub_server: Keyword.get(opts, :pubsub)
+            pubsub_server: Keyword.get(opts, :pubsub),
+            opts: opts
           }
 
           case socket_module.connect(params, initial_socket, %{}) do

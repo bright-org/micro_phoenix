@@ -198,6 +198,14 @@ defmodule Phoenix.Router do
     end
   end
 
+  @doc false
+  def __live_for__(router, path) do
+    case match_route("GET", path, router.__phoenix_routes__()) do
+      {:live, module, path_params, _pipeline} -> {:ok, module, path_params}
+      _other -> :error
+    end
+  end
+
   defp run_pipeline(conn, _pipelines, nil, _router), do: conn
 
   defp run_pipeline(conn, pipelines, pipeline_name, router) do
@@ -210,7 +218,17 @@ defmodule Phoenix.Router do
   defp run_plugs([{plug, opts} | rest], conn, router) do
     conn =
       case plug do
-        plug when is_atom(plug) and plug in [:accepts, :fetch_session, :fetch_live_flash, :put_root_layout, :put_layout, :protect_from_forgery, :put_secure_browser_headers] ->
+        plug
+        when is_atom(plug) and
+               plug in [
+                 :accepts,
+                 :fetch_session,
+                 :fetch_live_flash,
+                 :put_root_layout,
+                 :put_layout,
+                 :protect_from_forgery,
+                 :put_secure_browser_headers
+               ] ->
           apply(Phoenix.Controller, plug, [conn, opts])
 
         plug when is_atom(plug) ->
