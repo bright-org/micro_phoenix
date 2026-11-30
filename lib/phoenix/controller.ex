@@ -160,7 +160,7 @@ defmodule Phoenix.Controller do
     |> :erlang.binary_to_atom(:utf8)
   end
 
-  defp render_layout(conn, inner) do
+  def render_layout(conn, inner) do
     case conn.private[:phoenix_root_layout] do
       {layout_mod, layout_tpl} ->
         layout_mod = resolve_layout_module(layout_mod)
@@ -178,11 +178,11 @@ defmodule Phoenix.Controller do
   defp resolve_layout_module({:__aliases__, _, parts}), do: module_from_parts(Enum.map(parts, &to_string/1))
   defp resolve_layout_module(mod) when is_atom(mod), do: mod
 
-  defp to_resp_body({:safe, html}), do: flatten_iodata(html)
-  defp to_resp_body(html) when is_binary(html), do: html
-  defp to_resp_body(html) when is_list(html), do: flatten_iodata(html)
+  def to_resp_body({:safe, html}), do: flatten_iodata(html)
+  def to_resp_body(html) when is_binary(html), do: html
+  def to_resp_body(html) when is_list(html), do: flatten_iodata(html)
 
-  defp to_resp_body(other) do
+  def to_resp_body(other) do
     other
     |> Phoenix.HTML.Safe.to_iodata()
     |> flatten_iodata()

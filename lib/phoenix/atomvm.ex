@@ -201,7 +201,15 @@ defmodule Phoenix.AtomVM do
       {:ok, data, buffered} ->
         case socket_target(data, socket_mount) do
           {:socket, socket_module, opts} ->
-            _ = Phoenix.WebSocket.serve(socket, data, buffered, socket_module, opts)
+            _ =
+              Phoenix.WebSocket.serve(
+                socket,
+                data,
+                buffered,
+                socket_module,
+                Keyword.put_new(opts, :router, router)
+              )
+
             _ = :socket.close(socket)
 
           :http ->

@@ -4,7 +4,8 @@ defmodule Phoenix.Socket do
             transport_pid: nil,
             pubsub_server: nil,
             topic: nil,
-            join_ref: nil
+            join_ref: nil,
+            opts: []
 
   defmacro __using__(_opts) do
     quote do

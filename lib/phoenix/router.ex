@@ -178,10 +178,31 @@ defmodule Phoenix.Router do
           plug.call(conn, plug.init([]))
         end
 
+      {:live, module, path_params, pipeline_name} ->
+        conn =
+          conn
+          |> Map.put(:path_params, path_params)
+          |> Map.put(:params, Map.merge(conn.params, path_params))
+          |> run_pipeline(pipelines, pipeline_name, router)
+
+        if conn.halted do
+          conn
+        else
+          Phoenix.LiveView.Plug.render(conn, module)
+        end
+
       :error ->
         conn
         |> Plug.Conn.send_resp(404, "Not Found")
         |> Plug.Conn.halt()
+    end
+  end
+
+  @doc false
+  def __live_for__(router, path) do
+    case match_route("GET", path, router.__phoenix_routes__()) do
+      {:live, module, path_params, _pipeline} -> {:ok, module, path_params}
+      _other -> :error
     end
   end
 
@@ -197,7 +218,17 @@ defmodule Phoenix.Router do
   defp run_plugs([{plug, opts} | rest], conn, router) do
     conn =
       case plug do
-        plug when is_atom(plug) and plug in [:accepts, :fetch_session, :fetch_live_flash, :put_root_layout, :put_layout, :protect_from_forgery, :put_secure_browser_headers] ->
+        plug
+        when is_atom(plug) and
+               plug in [
+                 :accepts,
+                 :fetch_session,
+                 :fetch_live_flash,
+                 :put_root_layout,
+                 :put_layout,
+                 :protect_from_forgery,
+                 :put_secure_browser_headers
+               ] ->
           apply(Phoenix.Controller, plug, [conn, opts])
 
         plug when is_atom(plug) ->
@@ -223,6 +254,12 @@ defmodule Phoenix.Router do
       {:forward, pattern, plug, _action, _alias, pipeline} ->
         case match_path(pattern, path) do
           {:ok, path_params} -> {:forward, plug, path_params, pipeline}
+          :error -> false
+        end
+
+      {:live, pattern, module, _action, alias, pipeline} ->
+        case match_path(pattern, path) do
+          {:ok, path_params} -> {:live, expand_controller(module, alias), path_params, pipeline}
           :error -> false
         end
 

@@ -144,7 +144,12 @@ end
 
 defmodule Phoenix.LiveView do
   @moduledoc false
-  defmacro __using__(_opts), do: :ok
+  defmacro __using__(_opts) do
+    quote do
+      use Phoenix.Component
+      @__phoenix_live_view__ true
+    end
+  end
 end
 
 defmodule Phoenix.LiveComponent do
@@ -154,12 +159,29 @@ end
 
 defmodule Phoenix.LiveView.Router do
   @moduledoc false
-  defmacro live(_path, _module, _action \\ nil), do: :ok
+  defmacro live(path, module, action \\ nil, _opts \\ []) do
+    quote do
+      @phoenix_routes {:live, @phoenix_scope_prefix <> unquote(path), unquote(module),
+                       unquote(action), @phoenix_scope_alias, @phoenix_scope_pipelines}
+    end
+  end
+
   defmacro live_session(_name, _opts \\ [], _block), do: :ok
 end
 
 defmodule Phoenix.LiveView.Socket do
   @moduledoc false
+  use Phoenix.Socket
+
+  channel("lv:*", Phoenix.LiveView.Channel)
+
+  defstruct id: nil, origin: nil, view: nil, endpoint: nil, root_layout: nil, assigns: %{}
+
+  def connect(_params, %Phoenix.Socket{} = socket, _connect_info) do
+    {:ok, socket}
+  end
+
+  def id(_socket), do: nil
 end
 
 defmodule Phoenix.LiveView.JS do

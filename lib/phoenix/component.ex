@@ -18,7 +18,13 @@ defmodule Phoenix.Component do
   defmacro sigil_H({:<<>>, meta, [string]}, _opts) when is_binary(string) do
     file = __CALLER__.file
     line = meta[:line] || 1
-    compiled = Phoenix.Template.compile_heex_source(string, "#{file}:#{line}")
+
+    compiled =
+      if Module.get_attribute(__CALLER__.module, :__phoenix_live_view__) do
+        Phoenix.Template.compile_rendered_source(string, "#{file}:#{line}")
+      else
+        Phoenix.Template.compile_heex_source(string, "#{file}:#{line}")
+      end
 
     quote do
       unquote(compiled)
