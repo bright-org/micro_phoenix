@@ -15,7 +15,7 @@ defmodule Phoenix.LiveView.Plug do
 
     case module.mount(connect_params, conn.params, socket) do
       {:ok, socket} ->
-        inner = module.render(socket)
+        inner = live_container(module.render(socket), module)
         html = Phoenix.Controller.render_layout(conn, inner) |> Phoenix.Controller.to_resp_body()
 
         conn
@@ -25,6 +25,33 @@ defmodule Phoenix.LiveView.Plug do
       {:stop, _socket} ->
         conn |> Plug.Conn.send_resp(500, "LiveView halted") |> Plug.Conn.halt()
     end
+  end
+
+  defp live_container(rendered, module) do
+    inner =
+      case rendered do
+        %Phoenix.LiveView.Rendered{} = r -> Phoenix.LiveView.Rendered.to_iodata(r)
+        other -> other
+      end
+
+    id = "phx-" <> timestamp_id()
+
+    [
+      {:safe,
+       [
+         ~s|<div id="|,
+         id,
+         ~s|" data-lv-root data-lv-view="|,
+         inspect(module),
+         ~s|">|,
+         inner,
+         ~s|</div>\n<script src="/assets/lv.js"></script>|
+       ]}
+    ]
+  end
+
+  defp timestamp_id do
+    Integer.to_string(:erlang.system_time(:millisecond))
   end
 
   defp request_url(conn) do

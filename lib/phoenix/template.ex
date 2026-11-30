@@ -78,6 +78,12 @@ defmodule Phoenix.Template do
     |> EEx.compile_string(engine: Phoenix.HTML.Engine, line: 1, file: file)
   end
 
+  def compile_rendered_source(source, file \\ "nofile") when is_binary(source) do
+    source
+    |> heex_to_eex()
+    |> EEx.compile_string(engine: Phoenix.LiveView.RenderedEngine, line: 1, file: file)
+  end
+
   def heex_to_eex(source) when is_binary(source) do
     {source, scripts} = extract_scripts(source)
 
