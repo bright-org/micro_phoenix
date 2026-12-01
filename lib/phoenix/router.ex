@@ -192,9 +192,18 @@ defmodule Phoenix.Router do
         end
 
       :error ->
-        conn
-        |> Plug.Conn.send_resp(404, "Not Found")
-        |> Plug.Conn.halt()
+        case builtin_asset(conn.method, conn.request_path) do
+          {:ok, content_type, body} ->
+            conn
+            |> Plug.Conn.put_resp_content_type(content_type)
+            |> Plug.Conn.send_resp(200, body)
+            |> Plug.Conn.halt()
+
+          :error ->
+            conn
+            |> Plug.Conn.send_resp(404, "Not Found")
+            |> Plug.Conn.halt()
+        end
     end
   end
 
@@ -205,6 +214,12 @@ defmodule Phoenix.Router do
       _other -> :error
     end
   end
+
+  defp builtin_asset("GET", "/assets/lv.js") do
+    {:ok, "text/javascript", Phoenix.LiveView.Assets.lv_js()}
+  end
+
+  defp builtin_asset(_method, _path), do: :error
 
   defp run_pipeline(conn, _pipelines, nil, _router), do: conn
 
