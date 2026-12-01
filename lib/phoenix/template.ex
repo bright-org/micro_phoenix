@@ -1,6 +1,15 @@
 defmodule Phoenix.Template do
   @moduledoc false
 
+  def __assigns_map__(%{__struct__: _} = value) do
+    case Map.fetch(value, :assigns) do
+      {:ok, nested} when is_map(nested) -> nested
+      _ -> value
+    end
+  end
+
+  def __assigns_map__(assigns), do: assigns
+
   # AtomVM: struct[field] may not use Access; templates rewrite to this helper.
   # Avoid Phoenix.HTML.Form.fetch/2 — its field_errors/2 uses `for`, which needs elixir_erl_pass.
   def form_field(%Phoenix.HTML.Form{errors: errors} = form, field) when is_atom(field) do

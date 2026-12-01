@@ -5,6 +5,8 @@ defmodule Phoenix.WebSocket do
   @guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
   def serve(socket, request, buffered, socket_module, opts) do
+    :code.ensure_loaded(socket_module)
+
     if function_exported?(socket_module, :connect, 3) do
       do_serve(socket, request, buffered, socket_module, opts)
     else
