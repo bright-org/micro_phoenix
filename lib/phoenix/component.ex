@@ -21,7 +21,10 @@ defmodule Phoenix.Component do
 
     compiled =
       if Module.get_attribute(__CALLER__.module, :__phoenix_live_view__) do
-        Phoenix.Template.compile_rendered_source(string, "#{file}:#{line}")
+        quote do
+          var!(assigns) = Phoenix.Template.__assigns_map__(var!(assigns))
+          unquote(Phoenix.Template.compile_rendered_source(string, "#{file}:#{line}"))
+        end
       else
         Phoenix.Template.compile_heex_source(string, "#{file}:#{line}")
       end
@@ -42,12 +45,26 @@ defmodule Phoenix.Component do
   def used_input?(%Phoenix.HTML.FormField{}), do: true
   def used_input?(_field), do: false
 
+  def assign(assigns, key, value) when (is_atom(key) or is_binary(key)) and is_struct(assigns) do
+    key = if is_binary(key), do: :erlang.binary_to_existing_atom(key, :utf8), else: key
+
+    if Map.has_key?(assigns, :assigns) do
+      Map.update!(assigns, :assigns, &Map.put(&1, key, value))
+    else
+      raise ArgumentError, "expected an assigns map or a socket with an :assigns field, got: #{inspect(assigns)}"
+    end
+  end
+
   def assign(assigns, key, value) when is_atom(key) do
     Map.put(assigns, key, value)
   end
 
   def assign(assigns, key, value) when is_binary(key) do
     Map.put(assigns, :erlang.binary_to_existing_atom(key, :utf8), value)
+  end
+
+  def assign(assigns, attrs) when is_struct(assigns) and (is_map(attrs) or is_list(attrs)) do
+    Map.update!(assigns, :assigns, &Map.merge(&1, Enum.into(attrs, %{})))
   end
 
   def assign(assigns, attrs) when is_map(attrs) or is_list(attrs) do
