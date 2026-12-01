@@ -5,10 +5,14 @@ defmodule Phoenix.LiveView.Channel do
   Wire protocol on top of `Phoenix.Socket.Transport`'s JSON 5-tuple:
 
     * `phx_join` payload `%{"url" => url}` → mount + render → reply
-      `%{"response" => %{}, "rendered" => %{"static" => [...], "dynamic" => [...]}}`
+      `%{"response" => %{}, "rendered" => %{"s" => [...], "0" => ...}}`
+      (upstream client wire form: `"s"` statics, decimal-string dynamic keys)
     * `event` payload `%{"type" => t, "event" => name, "value" => v}` →
-      `handle_event/3` + re-render → reply `%{"response" => %{}, "diff" => [...]}`
-      (`diff` is the full list of dynamic values in this stage)
+      `handle_event/3` + re-render → reply
+      `%{"response" => %{}, "diff" => partial map}` where `diff` holds only
+      the changed dynamic keys (full re-send when statics or the dynamic
+      count changed), mirroring upstream's `reply(state, ref, :ok, %{diff: diff})`.
+      Unchanged re-renders reply `%{"response" => %{}}` (upstream `push_noop`).
     * `heartbeat` → `%{}`
   """
 
@@ -44,9 +48,9 @@ defmodule Phoenix.LiveView.Channel do
   end
 
   defp finish_join(view, lv, socket) do
-    rendered = view.render(lv)
-    socket = put_live(socket, view, lv)
-    {:ok, %{"response" => %{}, "rendered" => Phoenix.LiveView.Rendered.to_wire(rendered)}, socket}
+    wire = Phoenix.LiveView.Rendered.to_wire(view.render(lv))
+    socket = put_live(socket, view, lv, wire)
+    {:ok, %{"response" => %{}, "rendered" => wire}, socket}
   end
 
   def handle_in("event", %{"event" => event} = payload, socket) do
@@ -65,18 +69,10 @@ defmodule Phoenix.LiveView.Channel do
 
         case view.handle_event(event, value, lv) do
           {:noreply, lv} ->
-            rendered = view.render(lv)
-            socket = put_live(socket, view, lv)
-
-            diff = Phoenix.LiveView.Rendered.to_wire(rendered)["dynamic"]
-            {:reply, {:ok, %{"response" => %{}, "diff" => diff}}, socket}
+            finish_event(view, lv, socket)
 
           {:noreply, lv, _reply} ->
-            rendered = view.render(lv)
-            socket = put_live(socket, view, lv)
-
-            diff = Phoenix.LiveView.Rendered.to_wire(rendered)["dynamic"]
-            {:reply, {:ok, %{"response" => %{}, "diff" => diff}}, socket}
+            finish_event(view, lv, socket)
 
           {:stop, _reason} ->
             {:reply, {:ok, %{}}, socket}
@@ -92,8 +88,32 @@ defmodule Phoenix.LiveView.Channel do
     {:reply, {:error, %{reason: "unknown_event"}}, socket}
   end
 
-  defp put_live(socket, view, lv) do
-    assigns = Map.merge(socket.assigns, %{view: view, lv: lv})
+  defp finish_event(view, lv, socket) do
+    wire = Phoenix.LiveView.Rendered.to_wire(view.render(lv))
+    diff = build_diff(Map.get(socket.assigns, :rendered), wire)
+    socket = put_live(socket, view, lv, wire)
+
+    if diff == %{} do
+      {:reply, {:ok, %{"response" => %{}}}, socket}
+    else
+      {:reply, {:ok, %{"response" => %{}, "diff" => diff}}, socket}
+    end
+  end
+
+  defp build_diff(nil, wire), do: dynamics_map(wire)
+
+  defp build_diff(old, wire) do
+    cond do
+      old["s"] != wire["s"] -> dynamics_map(wire)
+      Map.keys(old) != Map.keys(wire) -> dynamics_map(wire)
+      true -> for {key, value} <- wire, key != "s", Map.get(old, key) != value, into: %{}, do: {key, value}
+    end
+  end
+
+  defp dynamics_map(wire), do: Map.delete(wire, "s")
+
+  defp put_live(socket, view, lv, wire) do
+    assigns = Map.merge(socket.assigns, %{view: view, lv: lv, rendered: wire})
     %{socket | assigns: assigns}
   end
 

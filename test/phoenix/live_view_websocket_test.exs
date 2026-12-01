@@ -17,6 +17,10 @@ defmodule Phoenix.LiveView.WebSocketTest do
     def handle_event("inc", _value, socket) do
       {:noreply, assign(socket, :count, socket.assigns.count + 1)}
     end
+
+    def handle_event("noop", _value, socket) do
+      {:noreply, socket}
+    end
   end
 
   defmodule Router do
@@ -69,8 +73,8 @@ defmodule Phoenix.LiveView.WebSocketTest do
              Jason.decode!(reply)
 
     assert %{"rendered" => rendered} = response
-    assert rendered["dynamic"] == ["0"]
-    assert Enum.join(rendered["static"]) =~ ~s(<button phx-click="inc">count: )
+    assert rendered["0"] == "0"
+    assert Enum.join(rendered["s"]) =~ ~s(<button phx-click="inc">count: )
   end
 
   test "an event re-renders and replies with updated dynamics", %{socket: socket} do
@@ -99,7 +103,7 @@ defmodule Phoenix.LiveView.WebSocketTest do
              %{"status" => "ok", "response" => %{"response" => %{}, "diff" => diff}}
            ] = Jason.decode!(reply)
 
-    assert diff == ["1"]
+    assert diff == %{"0" => "1"}
 
     send_text(
       socket,
@@ -116,7 +120,36 @@ defmodule Phoenix.LiveView.WebSocketTest do
              %{"status" => "ok", "response" => %{"diff" => second_diff}}
            ] = Jason.decode!(second)
 
-    assert second_diff == ["2"]
+    assert second_diff == %{"0" => "2"}
+  end
+
+  test "an event that changes nothing replies without a diff", %{socket: socket} do
+    :ok = :gen_tcp.send(socket, upgrade_request())
+    assert {:ok, _, <<>>} = recv_headers(socket, <<>>)
+
+    send_text(
+      socket,
+      ~s(["1","2","lv:/live/counter","phx_join",{"url":"http://localhost/live/counter"}])
+    )
+
+    assert {:ok, _} = recv_text(socket)
+
+    send_text(
+      socket,
+      ~s(["1","3","lv:/live/counter","event",{"type":"click","event":"noop","value":{}}])
+    )
+
+    assert {:ok, reply} = recv_text(socket)
+
+    assert [
+             "1",
+             "3",
+             "lv:/live/counter",
+             "phx_reply",
+             %{"status" => "ok", "response" => %{"response" => response}}
+           ] = Jason.decode!(reply)
+
+    assert response == %{}
   end
 
   test "joining a url without a live route errors without killing the connection",
