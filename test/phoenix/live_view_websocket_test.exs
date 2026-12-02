@@ -53,7 +53,56 @@ defmodule Phoenix.LiveView.WebSocketTest do
     on_exit(fn -> Process.exit(pid, :kill) end)
     {:ok, socket} = connect(port, 30)
     on_exit(fn -> :gen_tcp.close(socket) end)
-    {:ok, socket: socket}
+    {:ok, socket: socket, port: port}
+  end
+
+  test "a reconnect reusing the join session restores the assigns", %{socket: socket, port: port} do
+    :ok = :gen_tcp.send(socket, upgrade_request())
+    assert {:ok, _, <<>>} = recv_headers(socket, <<>>)
+
+    token = "reconnect-" <> Integer.to_string(:erlang.system_time(:microsecond))
+    tok_json = inspect(token)
+
+    send_text(
+      socket,
+      ~s(["1","2","lv:/live/counter","phx_join",{"url":"http://localhost/live/counter","session":#{tok_json}}])
+    )
+
+    assert {:ok, reply} = recv_text(socket)
+    assert [_, _, _, "phx_reply", %{"status" => "ok"}] = Jason.decode!(reply)
+
+    send_text(
+      socket,
+      ~s(["1","3","lv:/live/counter","event",{"type":"click","event":"inc","value":{}}])
+    )
+    assert {:ok, reply} = recv_text(socket)
+    assert [_, _, _, "phx_reply", %{"status" => "ok"}] = Jason.decode!(reply)
+
+    # the connection dies: the channel state dies with it
+    :ok = :gen_tcp.close(socket)
+
+    {:ok, socket2} = connect(port, 30)
+    on_exit(fn -> :gen_tcp.close(socket2) end)
+    :ok = :gen_tcp.send(socket2, upgrade_request())
+    assert {:ok, _, <<>>} = recv_headers(socket2, <<>>)
+
+    send_text(
+      socket2,
+      ~s(["1","2","lv:/live/counter","phx_join",{"url":"http://localhost/live/counter","session":#{tok_json}}])
+    )
+
+    assert {:ok, reply2} = recv_text(socket2)
+
+    assert [
+             "1",
+             "2",
+             "lv:/live/counter",
+             "phx_reply",
+             %{"status" => "ok", "response" => %{"rendered" => rendered}}
+           ] = Jason.decode!(reply2)
+
+    # the counter kept the value from the dead connection
+    assert rendered["0"] == "1"
   end
 
   test "a live topic join replies with the rendered tree", %{socket: socket} do

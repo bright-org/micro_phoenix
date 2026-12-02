@@ -4,9 +4,15 @@ defmodule Phoenix.LiveView.Channel do
 
   Wire protocol on top of `Phoenix.Socket.Transport`'s JSON 5-tuple:
 
-    * `phx_join` payload `%{"url" => url}` → mount + render → reply
+    * `phx_join` payload `%{"url" => url, "session" => token (optional)}` →
+      mount + render → reply
       `%{"response" => %{}, "rendered" => %{"s" => [...], "0" => ...}}`
-      (upstream client wire form: `"s"` statics, decimal-string dynamic keys)
+      (upstream client wire form: `"s"` statics, decimal-string dynamic keys).
+      With a session token, assigns stored from an earlier connection with the
+      same token are merged back onto the mounted socket
+      (`Phoenix.LiveView.SessionStore`), and each update stores them again, so
+      state survives reconnects. `mount/3` receives `%{"token" => token}` as
+      its session argument.
     * `event` payload `%{"type" => t, "event" => name, "value" => v}` →
       `handle_event/3` + re-render → reply
       `%{"response" => %{}, "diff" => partial map}` where `diff` holds only
@@ -16,7 +22,7 @@ defmodule Phoenix.LiveView.Channel do
     * `heartbeat` → `%{}`
   """
 
-  def join("lv:" <> url, _params, socket) do
+  def join("lv:" <> url, params, socket) do
     router = socket.opts[:router]
     path = extract_path(url)
 
@@ -30,10 +36,12 @@ defmodule Phoenix.LiveView.Channel do
         }
 
         mount_params = Map.merge(query_params(url), normalize_params(path_params))
+        token = session_token(params)
+        session = if token, do: %{"token" => token}, else: %{}
 
-        case view.mount(mount_params, %{}, lv_socket) do
-          {:ok, lv} -> finish_join(view, lv, socket)
-          {:ok, lv, _redirect} -> finish_join(view, lv, socket)
+        case view.mount(mount_params, session, lv_socket) do
+          {:ok, lv} -> finish_join(view, restore_session(lv, token), token, socket)
+          {:ok, lv, _redirect} -> finish_join(view, restore_session(lv, token), token, socket)
           {:stop, _reason} -> {:error, %{reason: "mount_stopped"}}
           {:error, reason} -> {:error, %{reason: "mount_error: #{inspect(reason)}"}}
         end
@@ -47,7 +55,8 @@ defmodule Phoenix.LiveView.Channel do
     {:error, %{reason: "unmatched_topic"}}
   end
 
-  defp finish_join(view, lv, socket) do
+  defp finish_join(view, lv, token, socket) do
+    socket = %{socket | assigns: Map.merge(socket.assigns, %{session_token: token})}
     wire = Phoenix.LiveView.Rendered.to_wire(view.render(lv))
     socket = put_live(socket, view, lv, wire)
     {:ok, %{"response" => %{}, "rendered" => wire}, socket}
@@ -113,8 +122,31 @@ defmodule Phoenix.LiveView.Channel do
   defp dynamics_map(wire), do: Map.delete(wire, "s")
 
   defp put_live(socket, view, lv, wire) do
+    case Map.get(socket.assigns, :session_token) do
+      token when is_binary(token) -> Phoenix.LiveView.SessionStore.put(token, lv.assigns)
+      _ -> :ok
+    end
+
     assigns = Map.merge(socket.assigns, %{view: view, lv: lv, rendered: wire})
     %{socket | assigns: assigns}
+  end
+
+  defp session_token(params) when is_map(params) do
+    case Map.get(params, "session") do
+      token when is_binary(token) -> token
+      _ -> nil
+    end
+  end
+
+  defp session_token(_params), do: nil
+
+  defp restore_session(lv, nil), do: lv
+
+  defp restore_session(lv, token) do
+    case Phoenix.LiveView.SessionStore.fetch(token) do
+      {:ok, assigns} -> %{lv | assigns: Map.merge(lv.assigns, assigns)}
+      :miss -> lv
+    end
   end
 
   defp generate_id do
