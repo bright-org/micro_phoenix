@@ -10,6 +10,10 @@ defmodule Phoenix.LiveView.Rendered do
   `to_iodata/1` wraps each dynamic value in `<!--i-->` / `<!--/i-->` comment
   holes, matching the anchors upstream's `Phoenix.LiveView.Diff` embeds in
   rendered HTML, so clients can patch a dynamic region in place.
+
+  `to_wire/1` emits the upstream client wire form: a map with `"s"` for the
+  static list and decimal-string keys `"0".."n-1"` for each dynamic value.
+  Later diffs are partial maps of the same shape that the client merges.
   """
 
   defstruct [:static, :dynamic]
@@ -37,9 +41,8 @@ defmodule Phoenix.LiveView.Rendered do
   defp interleave([], [], _index), do: []
 
   def to_wire(%__MODULE__{static: static, dynamic: dynamic}) do
-    %{
-      "static" => static,
-      "dynamic" => Enum.map(dynamic, &IO.iodata_to_binary/1)
-    }
+    dynamics = Enum.map(dynamic, &IO.iodata_to_binary/1)
+    indexed = for {value, index} <- Enum.with_index(dynamics), do: {Integer.to_string(index), value}
+    Map.merge(%{"s" => static}, Map.new(indexed))
   end
 end
