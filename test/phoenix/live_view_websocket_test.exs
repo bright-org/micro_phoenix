@@ -21,6 +21,10 @@ defmodule Phoenix.LiveView.WebSocketTest do
     def handle_event("noop", _value, socket) do
       {:noreply, socket}
     end
+
+    def handle_event("set_count", %{"count" => count}, socket) do
+      {:noreply, assign(socket, :count, count)}
+    end
   end
 
   defmodule Router do
@@ -150,6 +154,35 @@ defmodule Phoenix.LiveView.WebSocketTest do
            ] = Jason.decode!(reply)
 
     assert response == %{}
+  end
+
+  test "a form event delivers field values to the handler", %{socket: socket} do
+    :ok = :gen_tcp.send(socket, upgrade_request())
+    assert {:ok, _, <<>>} = recv_headers(socket, <<>>)
+
+    send_text(
+      socket,
+      ~s(["1","2","lv:/live/counter","phx_join",{"url":"http://localhost/live/counter"}])
+    )
+
+    assert {:ok, _} = recv_text(socket)
+
+    send_text(
+      socket,
+      ~s(["1","3","lv:/live/counter","event",{"type":"form","event":"set_count","value":{"count":"7"}}])
+    )
+
+    assert {:ok, reply} = recv_text(socket)
+
+    assert [
+             "1",
+             "3",
+             "lv:/live/counter",
+             "phx_reply",
+             %{"status" => "ok", "response" => %{"response" => %{}, "diff" => diff}}
+           ] = Jason.decode!(reply)
+
+    assert diff == %{"0" => "7"}
   end
 
   test "joining a url without a live route errors without killing the connection",
