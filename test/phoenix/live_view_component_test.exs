@@ -29,6 +29,77 @@ defmodule Phoenix.LiveView.ComponentTest do
     end
   end
 
+  defmodule InnerComponent do
+    use Phoenix.LiveComponent
+
+    def mount(socket) do
+      {:ok, assign(socket, :m, 0)}
+    end
+
+    def render(assigns) do
+      ~H"""
+      <i><button phx-click="inner_bump" phx-target={@myself}>m: <%= @m %></button></i>
+      """
+    end
+
+    def handle_event("inner_bump", _value, socket) do
+      {:noreply, assign(socket, :m, socket.assigns.m + 1)}
+    end
+  end
+
+  defmodule OuterComponent do
+    use Phoenix.LiveComponent
+
+    def mount(socket) do
+      {:ok, assign(socket, :n, 0)}
+    end
+
+    def render(assigns) do
+      ~H"""
+      <span><button phx-click="bump" phx-target={@myself}>n: <%= @n %></button><.live_component module={Phoenix.LiveView.ComponentTest.InnerComponent} id="inner" /></span>
+      """
+    end
+
+    def handle_event("bump", _value, socket) do
+      {:noreply, assign(socket, :n, socket.assigns.n + 1)}
+    end
+  end
+
+  defmodule NestedLive do
+    use Phoenix.LiveView
+
+    def mount(_params, _session, socket) do
+      {:ok, assign(socket, :count, 0)}
+    end
+
+    def render(assigns) do
+      ~H"""
+      <div>
+        <p>host: <%= @count %></p>
+        <.live_component module={Phoenix.LiveView.ComponentTest.OuterComponent} id="outer" />
+      </div>
+      """
+    end
+  end
+
+  defmodule TwoComponentsLive do
+    use Phoenix.LiveView
+
+    def mount(_params, _session, socket) do
+      {:ok, assign(socket, :count, 0)}
+    end
+
+    def render(assigns) do
+      ~H"""
+      <div>
+        <p>host: <%= @count %></p>
+        <.live_component module={Phoenix.LiveView.ComponentTest.CounterComponent} id="a" />
+        <.live_component module={Phoenix.LiveView.ComponentTest.CounterComponent} id="b" />
+      </div>
+      """
+    end
+  end
+
   defmodule HostLive do
     use Phoenix.LiveView
 
@@ -71,6 +142,23 @@ defmodule Phoenix.LiveView.ComponentTest do
     end
   end
 
+  defmodule NestedTwiceLive do
+    use Phoenix.LiveView
+
+    def mount(_params, _session, socket) do
+      {:ok, socket}
+    end
+
+    def render(assigns) do
+      ~H"""
+      <div>
+        <.live_component module={Phoenix.LiveView.ComponentTest.OuterComponent} id="o1" />
+        <.live_component module={Phoenix.LiveView.ComponentTest.OuterComponent} id="o2" />
+      </div>
+      """
+    end
+  end
+
   defmodule Router do
     use Phoenix.Router
 
@@ -78,6 +166,9 @@ defmodule Phoenix.LiveView.ComponentTest do
 
     live "/live/host", Phoenix.LiveView.ComponentTest.HostLive
     live "/live/fallback", Phoenix.LiveView.ComponentTest.FallbackLive
+    live "/live/nested", Phoenix.LiveView.ComponentTest.NestedLive
+    live "/live/two", Phoenix.LiveView.ComponentTest.TwoComponentsLive
+    live "/live/nested-twice", Phoenix.LiveView.ComponentTest.NestedTwiceLive
   end
 
   setup do
@@ -173,6 +264,112 @@ defmodule Phoenix.LiveView.ComponentTest do
     assert body =~ "n: 0"
     assert body =~ ~s(phx-target="1")
     assert body =~ "host: 0"
+  end
+
+  test "a nested live_component mounts into its parent component subtree", %{socket: socket} do
+    rendered = join(socket, "http://localhost/live/nested")
+
+    # The outer component gets cid 1; the inner one is rendered while the
+    # outer template is converted, so it lands in the pool threaded through
+    # the outer subtree under its own "c" key.
+    outer = rendered["c"]["1"]
+    assert outer["0"] == "1"
+    assert outer["1"] == "0"
+
+    inner = outer["c"]["2"]
+    assert inner["0"] == "2"
+    assert inner["1"] == "0"
+  end
+
+  test "an event targeting the nested component diffs only inside the outer subtree", %{socket: socket} do
+    join(socket, "http://localhost/live/nested")
+
+    send_text(
+      socket,
+      ~s(["1","3","lv:/live/nested","event",{"type":"click","event":"inner_bump","value":{},"target":"2"}])
+    )
+
+    assert {:ok, reply} = recv_text(socket)
+
+    assert ["1", "3", "lv:/live/nested", "phx_reply", %{"status" => "ok", "response" => %{"diff" => diff}}] =
+             Jason.decode!(reply)
+
+    outer_diff = diff["c"]["1"]
+    inner_diff = outer_diff["c"]["2"]
+    assert inner_diff["1"] == "1"
+    # Only the inner changed dynamic is on the wire: no statics at any
+    # level, no untouched slots, the host untouched.
+    assert Map.keys(diff) == ["c"]
+    assert Map.keys(diff["c"]) == ["1"]
+    assert Map.keys(outer_diff) == ["c"]
+    assert Map.keys(inner_diff) == ["1"]
+    refute Map.has_key?(diff, "s")
+  end
+
+  test "sibling components get distinct cids and events stay isolated", %{socket: socket} do
+    rendered = join(socket, "http://localhost/live/two")
+
+    assert Map.keys(rendered["c"]) == ["1", "2"]
+    assert rendered["c"]["1"]["1"] == "0"
+    assert rendered["c"]["2"]["1"] == "0"
+
+    send_text(
+      socket,
+      ~s(["1","3","lv:/live/two","event",{"type":"click","event":"bump","value":{},"target":"2"}])
+    )
+
+    assert {:ok, reply} = recv_text(socket)
+
+    assert ["1", "3", "lv:/live/two", "phx_reply", %{"status" => "ok", "response" => %{"diff" => diff}}] =
+             Jason.decode!(reply)
+
+    # Only the targeted sibling appears in the diff; the other component
+    # keeps its cid and is not re-sent.
+    assert Map.keys(diff["c"]) == ["2"]
+    assert diff["c"]["2"]["1"] == "1"
+    refute Map.has_key?(diff["c"]["2"], "s")
+    refute Map.has_key?(diff, "s")
+  end
+
+  test "the live route server-side-renders nested and sibling components", %{port: port} do
+    {:ok, body} = http_get(port, "/live/nested")
+    assert body =~ "n: 0"
+    assert body =~ "m: 0"
+    assert body =~ ~s(phx-target="1")
+    assert body =~ ~s(phx-target="2")
+
+    {:ok, body} = http_get(port, "/live/two")
+    assert body =~ ~s(phx-target="1")
+    assert body =~ ~s(phx-target="2")
+    assert body =~ "n: 0"
+  end
+
+  test "components with the same module and id share one cid across parents", %{socket: socket} do
+    rendered = join(socket, "http://localhost/live/nested-twice")
+
+    # ids identify a component per connection (upstream semantics), so both
+    # parents embed the same inner cid and it holds one shared state.
+    assert Map.keys(rendered["c"]) == ["1", "3"]
+    assert rendered["c"]["1"]["c"]["2"]["1"] == "0"
+    assert rendered["c"]["3"]["c"]["2"]["1"] == "0"
+
+    send_text(
+      socket,
+      ~s(["1","3","lv:/live/nested-twice","event",{"type":"click","event":"inner_bump","value":{},"target":"2"}])
+    )
+
+    assert {:ok, reply} = recv_text(socket)
+
+    assert ["1", "3", "lv:/live/nested-twice", "phx_reply", %{"status" => "ok", "response" => %{"diff" => diff}}] =
+             Jason.decode!(reply)
+
+    # The shared state changed, so the copies embedded in both parent
+    # subtrees carry the new value; nothing else is on the wire.
+    assert get_in(diff, ["c", "1", "c", "2", "1"]) == "1"
+    assert get_in(diff, ["c", "3", "c", "2", "1"]) == "1"
+    refute get_in(diff, ["c", "1", "c", "2", "s"])
+    refute get_in(diff, ["c", "1", "s"])
+    refute get_in(diff, ["c", "3", "s"])
   end
 
   defp join(socket, url) do
