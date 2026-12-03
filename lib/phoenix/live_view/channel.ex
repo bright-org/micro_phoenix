@@ -193,11 +193,15 @@ defmodule Phoenix.LiveView.Channel do
   end
 
   defp normalize_params(params) do
-    Map.new(params, fn {k, v} -> {to_string(k), to_string(v)} end)
+    params
+    |> Enum.map(fn {k, v} -> {to_string(k), to_string(v)} end)
+    |> Map.new()
   end
 
   defp normalize_event_value(_type, value) when is_map(value) do
-    Map.new(value, fn {k, v} -> {to_string(k), to_string(v)} end)
+    value
+    |> Enum.map(fn {k, v} -> {to_string(k), to_string(v)} end)
+    |> Map.new()
   end
 
   defp normalize_event_value(_type, value), do: value
