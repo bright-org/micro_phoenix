@@ -152,11 +152,6 @@ defmodule Phoenix.LiveView do
   end
 end
 
-defmodule Phoenix.LiveComponent do
-  @moduledoc false
-  defmacro __using__(_opts), do: :ok
-end
-
 defmodule Phoenix.LiveView.Router do
   @moduledoc false
   defmacro live(path, module, action \\ nil, _opts \\ []) do

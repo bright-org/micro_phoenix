@@ -198,6 +198,24 @@ defmodule Phoenix.Component do
     end
   end
 
+  # HEEx `<.live_component module={Mod} id="x" .../>` compiles to this call
+  # (see Phoenix.Template.wrap_component_call). It returns the same
+  # marker struct as upstream; the LiveView channel replaces it with a cid
+  # and keeps the rendered subtree in the wire's "c" pool.
+  def live_component(assigns) do
+    component = Map.get(assigns, :module)
+
+    if is_nil(component) do
+      raise ArgumentError, "live_component requires a module attribute, e.g. <.live_component module={MyComponent} id=\"x\" />"
+    end
+
+    %Phoenix.LiveView.Component{
+      id: Map.get(assigns, :id) || raise(ArgumentError, "live_component requires an id attribute"),
+      component: component,
+      assigns: Map.delete(assigns, :module)
+    }
+  end
+
   def form(assigns) do
     form = to_form(assigns[:for], form_opts(assigns))
     action = assigns[:action] || "#"

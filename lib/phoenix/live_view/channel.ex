@@ -13,7 +13,11 @@ defmodule Phoenix.LiveView.Channel do
       (`Phoenix.LiveView.SessionStore`), and each update stores them again, so
       state survives reconnects. `mount/3` receives `%{"token" => token}` as
       its session argument.
-    * `event` payload `%{"type" => t, "event" => name, "value" => v}` →
+    * `event` payload `%{"type" => t, "event" => name, "value" => v, "target" => cid (optional)}` →
+      with a numeric `target` the event goes to that `live_component`'s
+      `handle_event/3` (its own socket/assigns, see
+      `Phoenix.LiveView.ComponentPool`), falling back to the LiveView when the
+      component does not define `handle_event/3`. Otherwise
       `handle_event/3` + re-render → reply
       `%{"response" => %{}, "diff" => partial map}` where `diff` holds only
       the changed dynamic keys (full re-send when statics or the dynamic
@@ -57,8 +61,8 @@ defmodule Phoenix.LiveView.Channel do
 
   defp finish_join(view, lv, token, socket) do
     socket = %{socket | assigns: Map.merge(socket.assigns, %{session_token: token})}
-    wire = Phoenix.LiveView.Rendered.to_wire(view.render(lv))
-    socket = put_live(socket, view, lv, wire)
+    {wire, pool} = Phoenix.LiveView.Rendered.to_wire(view.render(lv), Phoenix.LiveView.ComponentPool.new())
+    socket = put_live(socket, view, lv, wire, pool)
     {:ok, %{"response" => %{}, "rendered" => wire}, socket}
   end
 
@@ -70,24 +74,57 @@ defmodule Phoenix.LiveView.Channel do
       is_nil(view) or is_nil(lv) ->
         {:reply, {:error, %{reason: "not_mounted"}}, socket}
 
-      not function_exported?(view, :handle_event, 3) ->
-        {:reply, {:error, %{reason: "no_handle_event"}}, socket}
-
       true ->
         value = normalize_event_value(Map.get(payload, "type"), Map.get(payload, "value"))
 
-        case view.handle_event(event, value, lv) do
-          {:noreply, lv} ->
-            finish_event(view, lv, socket)
+        case dispatch_target_event(payload, socket, event, value) do
+          {:component, pool} ->
+            finish_event(view, lv, socket, pool)
 
-          {:noreply, lv, _reply} ->
-            finish_event(view, lv, socket)
+          :view ->
+            if function_exported?(view, :handle_event, 3) do
+              case view.handle_event(event, value, lv) do
+                {:noreply, lv} ->
+                  finish_event(view, lv, socket)
 
-          {:stop, _reason} ->
-            {:reply, {:ok, %{}}, socket}
+                {:noreply, lv, _reply} ->
+                  finish_event(view, lv, socket)
+
+                {:stop, _reason} ->
+                  {:reply, {:ok, %{}}, socket}
+              end
+            else
+              {:reply, {:error, %{reason: "no_handle_event"}}, socket}
+            end
         end
     end
   end
+
+  # An event with a numeric phx-target routes to the component pool first,
+  # like upstream dispatching by `cid` from the event payload's target.
+  defp dispatch_target_event(payload, socket, event, value) do
+    pool = Map.get(socket.assigns, :pool)
+
+    case parse_cid(Map.get(payload, "target")) do
+      {:ok, cid} -> Phoenix.LiveView.ComponentPool.handle_event(pool, cid, event, value)
+      :error -> :view
+    end
+  end
+
+  defp parse_cid(nil), do: :error
+  defp parse_cid(cid) when is_integer(cid), do: {:ok, cid}
+
+  # Manual digit parse: Integer.parse/1 is not guaranteed to resolve on
+  # AtomVM, and phx-target values are always unsigned decimal strings.
+  defp parse_cid(text) when is_binary(text), do: parse_digits(text, 0, false)
+  defp parse_cid(_), do: :error
+
+  defp parse_digits(<<>>, acc, true), do: {:ok, acc}
+  defp parse_digits(<<>>, _acc, false), do: :error
+  defp parse_digits(<<digit, rest::binary>>, acc, _seen) when digit in ?0..?9,
+    do: parse_digits(rest, acc * 10 + (digit - ?0), true)
+
+  defp parse_digits(_rest, _acc, _seen), do: :error
 
   def handle_in("heartbeat", _payload, socket) do
     {:reply, {:ok, %{}}, socket}
@@ -98,9 +135,14 @@ defmodule Phoenix.LiveView.Channel do
   end
 
   defp finish_event(view, lv, socket) do
-    wire = Phoenix.LiveView.Rendered.to_wire(view.render(lv))
+    finish_event(view, lv, socket, Map.get(socket.assigns, :pool))
+  end
+
+  defp finish_event(view, lv, socket, pool) do
+    pool = pool || Phoenix.LiveView.ComponentPool.new()
+    {wire, pool} = Phoenix.LiveView.Rendered.to_wire(view.render(lv), pool)
     diff = build_diff(Map.get(socket.assigns, :rendered), wire)
-    socket = put_live(socket, view, lv, wire)
+    socket = put_live(socket, view, lv, wire, pool)
 
     if diff == %{} do
       {:reply, {:ok, %{"response" => %{}}}, socket}
@@ -121,13 +163,13 @@ defmodule Phoenix.LiveView.Channel do
 
   defp dynamics_map(wire), do: Map.delete(wire, "s")
 
-  defp put_live(socket, view, lv, wire) do
+  defp put_live(socket, view, lv, wire, pool) do
     case Map.get(socket.assigns, :session_token) do
       token when is_binary(token) -> Phoenix.LiveView.SessionStore.put(token, lv.assigns)
       _ -> :ok
     end
 
-    assigns = Map.merge(socket.assigns, %{view: view, lv: lv, rendered: wire})
+    assigns = Map.merge(socket.assigns, %{view: view, lv: lv, rendered: wire, pool: pool})
     %{socket | assigns: assigns}
   end
 
