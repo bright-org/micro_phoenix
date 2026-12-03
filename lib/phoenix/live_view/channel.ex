@@ -22,6 +22,9 @@ defmodule Phoenix.LiveView.Channel do
       `%{"response" => %{}, "diff" => partial map}` where `diff` holds only
       the changed dynamic keys (full re-send when statics or the dynamic
       count changed), mirroring upstream's `reply(state, ref, :ok, %{diff: diff})`.
+      Inside `diff`, the `"c"` component pool is partial per cid: only the
+      changed component's changed dynamics, without `"s"` unless that
+      component's statics changed or its cid is new.
       Unchanged re-renders reply `%{"response" => %{}}` (upstream `push_noop`).
     * `heartbeat` → `%{}`
   """
@@ -157,8 +160,45 @@ defmodule Phoenix.LiveView.Channel do
     cond do
       old["s"] != wire["s"] -> dynamics_map(wire)
       Map.keys(old) != Map.keys(wire) -> dynamics_map(wire)
-      true -> for {key, value} <- wire, key != "s", Map.get(old, key) != value, into: %{}, do: {key, value}
+      true -> diff_rendered(old, wire)
     end
+  end
+
+  # Partial diff of one wire map (the LiveView tree or a component subtree):
+  # changed dynamic keys only. The `"c"` pool recurses per cid, so an event
+  # on one component keeps other subtrees out of the reply. A component's
+  # `"s"` is resent only when its statics changed or the cid is new — the
+  # client already holds the previous statics (upstream `Diff` behaves the
+  # same way).
+  defp diff_rendered(old, wire) do
+    Enum.reduce(wire, %{}, fn
+      {"s", _statics}, acc ->
+        acc
+
+      {"c", new_pool}, acc ->
+        pool_diff = diff_pools(Map.get(old, "c", %{}), new_pool)
+        if pool_diff == %{}, do: acc, else: Map.put(acc, "c", pool_diff)
+
+      {key, value}, acc ->
+        if Map.get(old, key) == value, do: acc, else: Map.put(acc, key, value)
+    end)
+  end
+
+  defp diff_pools(old_pool, new_pool) do
+    Enum.reduce(new_pool, %{}, fn {cid, subtree}, acc ->
+      case Map.fetch(old_pool, cid) do
+        :error ->
+          Map.put(acc, cid, subtree)
+
+        {:ok, previous} ->
+          if previous["s"] != subtree["s"] do
+            Map.put(acc, cid, subtree)
+          else
+            sub_diff = diff_rendered(previous, subtree)
+            if sub_diff == %{}, do: acc, else: Map.put(acc, cid, sub_diff)
+          end
+      end
+    end)
   end
 
   defp dynamics_map(wire), do: Map.delete(wire, "s")
