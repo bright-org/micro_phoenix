@@ -138,9 +138,13 @@ defmodule Phoenix.LiveView.ComponentTest do
 
     assert %{"c" => %{"1" => after_render}} = diff
     assert after_render["1"] == "1"
+    # The component's statics are unchanged and its other slots untouched,
+    # so the subtree diff carries the changed dynamic only (no "s").
+    assert Map.keys(after_render) == ["1"]
     # The cid slot and the parent's own dynamics are unchanged, so they are
     # not part of the diff.
     refute Map.has_key?(diff, "0")
+    refute Map.has_key?(diff, "s")
   end
 
   test "an event with phx-target falls back to the LiveView when the component has no handle_event",
@@ -158,8 +162,10 @@ defmodule Phoenix.LiveView.ComponentTest do
              Jason.decode!(reply)
 
     assert diff["0"] == "1"
-    # The component re-rendered with the updated parent attrs.
+    # The component re-rendered with the updated parent attrs; its statics
+    # are unchanged so only the changed dynamic is resent (no "s").
     assert diff["c"]["1"]["0"] == "1"
+    refute Map.has_key?(diff["c"]["1"], "s")
   end
 
   test "the live route server-side-renders the component", %{port: port} do
