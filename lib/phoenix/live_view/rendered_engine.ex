@@ -113,6 +113,8 @@ defmodule Phoenix.LiveView.RenderedEngine do
       case unquote(expr) do
         {:safe, data} -> unquote(safe_return)
         bin when is_binary(bin) -> unquote(bin_return)
+        %Phoenix.LiveView.Rendered{} = rendered -> unquote(quote(line: line, do: rendered))
+        %Phoenix.LiveView.Component{} = component -> unquote(quote(line: line, do: component))
         other -> unquote(other_return)
       end
     end
