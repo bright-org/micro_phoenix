@@ -42,7 +42,12 @@ defmodule Phoenix.LiveView.Rendered do
 
   def to_wire(%__MODULE__{static: static, dynamic: dynamic}) do
     dynamics = Enum.map(dynamic, &IO.iodata_to_binary/1)
-    indexed = for {value, index} <- Enum.with_index(dynamics), do: {Integer.to_string(index), value}
+    indexed =
+      dynamics
+      |> Enum.reduce({0, []}, fn value, {i, acc} ->
+        {i + 1, [{Integer.to_string(i), value} | acc]}
+      end)
+      |> elem(1)
     Map.merge(%{"s" => static}, Map.new(indexed))
   end
 end
