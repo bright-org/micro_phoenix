@@ -190,4 +190,61 @@ defmodule Phoenix.LiveView.Rendered do
 
     Map.merge(%{"s" => static}, Map.new(indexed))
   end
+
+  @doc """
+  Shares identical statics across a full-render wire or diff: every `"s"`
+  (root and `"c"` subtrees, recursively) is replaced by an integer position
+  and the statics themselves are sent once under a root `"p"` pool, mirroring
+  upstream's `maybe_share_template`/`@template`. The key is the statics value
+  itself (upstream fingerprints come from compile time; the wire shape is the
+  same). Only applied to the sent copy — stored trees keep full statics so
+  diffs can compare them. Diffs without any `"s"` are returned unchanged.
+  """
+  def share_statics(wire) do
+    {shared, _to_pos, pool} = share_tree(wire, %{}, %{})
+
+    if map_size(pool) > 0 do
+      Map.put(shared, "p", pool)
+    else
+      shared
+    end
+  end
+
+  defp share_tree(%{} = node, to_pos, pool) do
+    case Map.fetch(node, "s") do
+      {:ok, statics} when is_list(statics) ->
+        {pos, to_pos, pool} = put_statics(statics, to_pos, pool)
+        share_children(Map.put(node, "s", pos), to_pos, pool)
+
+      _ ->
+        share_children(node, to_pos, pool)
+    end
+  end
+
+  defp share_children(node, to_pos, pool) do
+    case Map.fetch(node, "c") do
+      {:ok, c} when is_map(c) ->
+        {c2, to_pos, pool} =
+          Enum.reduce(c, {%{}, to_pos, pool}, fn {cid, sub}, {acc, tp, pl} ->
+            {sub2, tp, pl} = share_tree(sub, tp, pl)
+            {Map.put(acc, cid, sub2), tp, pl}
+          end)
+
+        {Map.put(node, "c", c2), to_pos, pool}
+
+      _ ->
+        {node, to_pos, pool}
+    end
+  end
+
+  defp put_statics(statics, to_pos, pool) do
+    case Map.fetch(to_pos, statics) do
+      {:ok, pos} ->
+        {pos, to_pos, pool}
+
+      :error ->
+        pos = map_size(pool)
+        {pos, Map.put(to_pos, statics, pos), Map.put(pool, pos, statics)}
+    end
+  end
 end
