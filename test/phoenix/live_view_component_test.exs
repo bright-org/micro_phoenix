@@ -185,6 +185,10 @@ defmodule Phoenix.LiveView.ComponentTest do
     def handle_event("add_item", _value, socket) do
       {:noreply, assign(socket, :items, socket.assigns.items ++ ["d"])}
     end
+
+    def handle_event("remove_item", _value, socket) do
+      {:noreply, assign(socket, :items, socket.assigns.items -- ["a"])}
+    end
   end
 
   defmodule Router do
@@ -498,6 +502,29 @@ defmodule Phoenix.LiveView.ComponentTest do
     # pool reference under the diff's "p" instead of a second copy.
     assert is_integer(diff["c"]["3"]["s"])
     assert Enum.join(diff["p"][Integer.to_string(diff["c"]["3"]["s"])]) =~ "n: "
+  end
+
+  test "removing a list item re-sends the list value without the removed cid", %{socket: socket} do
+    join(socket, "http://localhost/live/list")
+
+    send_text(socket, ~s(["1","3","lv:/live/list","event",{"type":"click","event":"remove_item","value":{}}]))
+
+    assert {:ok, reply} = recv_text(socket)
+
+    assert ["1", "3", "lv:/live/list", "phx_reply", %{"status" => "ok", "response" => %{"diff" => diff}}] =
+             Jason.decode!(reply)
+
+    # The changed comprehension value is re-sent in full: the removed row's
+    # cid is gone from the list value and the surviving row keeps its cid.
+    # Upstream sends no deletion marker — the removed subtree is simply no
+    # longer referenced (pool GC is server-side only, diff.ex:357).
+    list_key = Enum.find(Map.keys(diff), fn k -> k != "c" and k != "s" and is_list(diff[k]) end)
+    assert list_key
+    refute Enum.member?(diff[list_key], 1)
+    assert Enum.member?(diff[list_key], 2)
+    refute Map.has_key?(diff, "c")
+    refute Map.has_key?(diff, "p")
+    refute Map.has_key?(diff, "s")
   end
 
   test "the live route server-side-renders list components", %{port: port} do
