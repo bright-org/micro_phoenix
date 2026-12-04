@@ -159,6 +159,34 @@ defmodule Phoenix.LiveView.ComponentTest do
     end
   end
 
+  defmodule ListLive do
+    use Phoenix.LiveView
+
+    def mount(_params, _session, socket) do
+      {:ok, assign(socket, items: ["a", "b"], count: 0)}
+    end
+
+    def render(assigns) do
+      ~H"""
+      <div>
+        <p><button phx-click="inc">count: {@count}</button></p>
+        <%= for item <- @items do %>
+          <span>item {item}</span>
+          <.live_component module={Phoenix.LiveView.ComponentTest.CounterComponent} id={"row-#{item}"} />
+        <% end %>
+      </div>
+      """
+    end
+
+    def handle_event("inc", _value, socket) do
+      {:noreply, assign(socket, :count, socket.assigns.count + 1)}
+    end
+
+    def handle_event("add_item", _value, socket) do
+      {:noreply, assign(socket, :items, socket.assigns.items ++ ["d"])}
+    end
+  end
+
   defmodule Router do
     use Phoenix.Router
 
@@ -169,6 +197,7 @@ defmodule Phoenix.LiveView.ComponentTest do
     live "/live/nested", Phoenix.LiveView.ComponentTest.NestedLive
     live "/live/two", Phoenix.LiveView.ComponentTest.TwoComponentsLive
     live "/live/nested-twice", Phoenix.LiveView.ComponentTest.NestedTwiceLive
+    live "/live/list", Phoenix.LiveView.ComponentTest.ListLive
   end
 
   setup do
@@ -370,6 +399,78 @@ defmodule Phoenix.LiveView.ComponentTest do
     refute get_in(diff, ["c", "1", "c", "2", "s"])
     refute get_in(diff, ["c", "1", "s"])
     refute get_in(diff, ["c", "3", "s"])
+  end
+
+  test "live_components inside a for-comprehension render one per item", %{socket: socket} do
+    rendered = join(socket, "http://localhost/live/list")
+
+    assert Map.keys(rendered["c"]) == ["1", "2"]
+
+    # The comprehension dynamic is a list value with the cids inline and
+    # literal parts between them.
+    list_key = Enum.find(Map.keys(rendered), fn k -> k != "c" and k != "s" and is_list(rendered[k]) end)
+    assert list_key
+    parts = rendered[list_key]
+    idx1 = Enum.find_index(parts, &(&1 == 1))
+    idx2 = Enum.find_index(parts, &(&1 == 2))
+    assert idx1
+    assert idx2
+    assert idx1 < idx2
+    assert Enum.any?(parts, &(is_binary(&1) and &1 =~ "item a"))
+    assert Enum.any?(parts, &(is_binary(&1) and &1 =~ "item b"))
+    assert rendered["c"]["1"]["1"] == "0"
+    assert rendered["c"]["2"]["1"] == "0"
+  end
+
+  test "an event targeting a list item diffs only that item's cid", %{socket: socket} do
+    join(socket, "http://localhost/live/list")
+
+    send_text(
+      socket,
+      ~s(["1","3","lv:/live/list","event",{"type":"click","event":"bump","value":{},"target":"2"}])
+    )
+
+    assert {:ok, reply} = recv_text(socket)
+
+    assert ["1", "3", "lv:/live/list", "phx_reply", %{"status" => "ok", "response" => %{"diff" => diff}}] =
+             Jason.decode!(reply)
+
+    # Only the clicked component's changed dynamic; no list re-send, no
+    # statics, no untouched cids.
+    assert diff == %{"c" => %{"2" => %{"1" => "1"}}}
+  end
+
+  test "adding a list item re-sends only the list value and the new component", %{socket: socket} do
+    join(socket, "http://localhost/live/list")
+
+    send_text(socket, ~s(["1","3","lv:/live/list","event",{"type":"click","event":"add_item","value":{}}]))
+
+    assert {:ok, reply} = recv_text(socket)
+
+    assert ["1", "3", "lv:/live/list", "phx_reply", %{"status" => "ok", "response" => %{"diff" => diff}}] =
+             Jason.decode!(reply)
+
+    # The changed comprehension value is re-sent in full (with the new cid
+    # inline), and only the new component's subtree follows. Existing
+    # components keep their cids and are not re-sent.
+    list_key = Enum.find(Map.keys(diff), fn k -> k != "c" and k != "s" and is_list(diff[k]) end)
+    assert list_key
+    assert Enum.member?(diff[list_key], 3)
+
+    assert Map.keys(diff["c"]) == ["3"]
+    assert diff["c"]["3"]["1"] == "0"
+    refute Map.has_key?(diff, "s")
+  end
+
+  test "the live route server-side-renders list components", %{port: port} do
+    {:ok, body} = http_get(port, "/live/list")
+    [pos_a] = :binary.matches(body, "item a")
+    [pos_b] = :binary.matches(body, "item b")
+    [pos_t1] = :binary.matches(body, ~s(phx-target="1"))
+    [pos_t2] = :binary.matches(body, ~s(phx-target="2"))
+    assert pos_a < pos_t1
+    assert pos_t1 < pos_b
+    assert pos_b < pos_t2
   end
 
   defp join(socket, url) do

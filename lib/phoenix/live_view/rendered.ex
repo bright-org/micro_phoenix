@@ -86,6 +86,12 @@ defmodule Phoenix.LiveView.Rendered do
   defp wire_value_to_iodata(value, _c) when is_binary(value), do: value
   defp wire_value_to_iodata(nil, _c), do: []
 
+  # List values (comprehensions with component slots) interleave literal
+  # strings and integer cids; resolve each element like a tree slot.
+  defp wire_value_to_iodata(list, c) when is_list(list) do
+    Enum.map(list, &wire_value_to_iodata(&1, c))
+  end
+
   # Comprehension output may embed Rendered trees produced by function
   # components; flatten them to HTML. A component in a list raises with a
   # clear message (live_component inside for-comprehensions is not
@@ -135,10 +141,44 @@ defmodule Phoenix.LiveView.Rendered do
 
         {values ++ [cid], Map.put(cmap, Integer.to_string(cid), child_wire), pool}
 
+      value, {values, cmap, pool} when is_list(value) ->
+        {parts, cmap, pool} = render_list(value, cmap, pool, [])
+        {values ++ [parts], cmap, pool}
+
       value, {values, cmap, pool} ->
         {values ++ [IO.iodata_to_binary(flatten_value(value))], cmap, pool}
     end)
   end
+
+  # A comprehension that emits live_components stays a list on the wire:
+  # literal parts (contiguous strings joined) interleaved with integer
+  # cids, each component's subtree under this tree's "c" pool — matching
+  # upstream's list traversal putting cids inline in list values.
+  defp render_list([], cmap, pool, parts), do: {join_parts(parts), cmap, pool}
+
+  defp render_list([%Phoenix.LiveView.Component{} = component | rest], cmap, pool, parts) do
+    {child_wire, cid, pool} =
+      Phoenix.LiveView.ComponentPool.render_component(component, pool)
+
+    render_list(rest, Map.put(cmap, Integer.to_string(cid), child_wire), pool, parts ++ [cid])
+  end
+
+  defp render_list([value | rest], cmap, pool, parts) when is_list(value) do
+    {inner, cmap, pool} = render_list(value, cmap, pool, [])
+    render_list(rest, cmap, pool, parts ++ inner)
+  end
+
+  defp render_list([value | rest], cmap, pool, parts) do
+    render_list(rest, cmap, pool, parts ++ [IO.iodata_to_binary(flatten_value(value))])
+  end
+
+  defp join_parts(parts), do: join_parts(Enum.reverse(parts), [])
+  defp join_parts([], acc), do: acc
+
+  defp join_parts([first, second | rest], acc) when is_binary(first) and is_binary(second),
+    do: join_parts([second <> first | rest], acc)
+
+  defp join_parts([part | rest], acc), do: join_parts(rest, [part | acc])
 
   defp wire_map(static, dynamic) do
     indexed =
