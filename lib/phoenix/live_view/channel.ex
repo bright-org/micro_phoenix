@@ -144,6 +144,7 @@ defmodule Phoenix.LiveView.Channel do
   defp finish_event(view, lv, socket, pool) do
     pool = pool || Phoenix.LiveView.ComponentPool.new()
     {wire, pool} = Phoenix.LiveView.Rendered.to_wire(view.render(lv), pool)
+    pool = Phoenix.LiveView.ComponentPool.prune(pool, wire)
     diff = build_diff(Map.get(socket.assigns, :rendered), wire)
     diff = Phoenix.LiveView.Rendered.share_statics(diff)
     socket = put_live(socket, view, lv, wire, pool)

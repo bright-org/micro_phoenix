@@ -189,6 +189,10 @@ defmodule Phoenix.LiveView.ComponentTest do
     def handle_event("remove_item", _value, socket) do
       {:noreply, assign(socket, :items, socket.assigns.items -- ["a"])}
     end
+
+    def handle_event("restore_item", _value, socket) do
+      {:noreply, assign(socket, :items, ["a"] ++ socket.assigns.items)}
+    end
   end
 
   defmodule Router do
@@ -525,6 +529,40 @@ defmodule Phoenix.LiveView.ComponentTest do
     refute Map.has_key?(diff, "c")
     refute Map.has_key?(diff, "p")
     refute Map.has_key?(diff, "s")
+  end
+
+  test "a removed component is garbage collected and re-adding the same id re-mounts fresh", %{socket: socket} do
+    join(socket, "http://localhost/live/list")
+
+    send_text(
+      socket,
+      ~s(["1","3","lv:/live/list","event",{"type":"click","event":"bump","value":{},"target":"1"}])
+    )
+
+    assert {:ok, _reply} = recv_text(socket)
+
+    send_text(socket, ~s(["1","3","lv:/live/list","event",{"type":"click","event":"remove_item","value":{}}]))
+
+    assert {:ok, _reply} = recv_text(socket)
+
+    send_text(socket, ~s(["1","3","lv:/live/list","event",{"type":"click","event":"restore_item","value":{}}]))
+
+    assert {:ok, reply} = recv_text(socket)
+
+    assert ["1", "3", "lv:/live/list", "phx_reply", %{"status" => "ok", "response" => %{"diff" => diff}}] =
+             Jason.decode!(reply)
+
+    # The tree stopped referencing cid 1, so the pool dropped it (upstream's
+    # mark/sweep equivalent, diff.ex:340/diff.ex:357). Re-adding the same
+    # component id therefore takes a fresh cid with a fresh mount, and does
+    # not resurrect the bumped state.
+    list_key = Enum.find(Map.keys(diff), fn k -> k != "c" and k != "s" and k != "p" and is_list(diff[k]) end)
+    assert list_key
+    refute Enum.member?(diff[list_key], 1)
+    assert Enum.member?(diff[list_key], 3)
+
+    assert Map.keys(diff["c"]) == ["3"]
+    assert diff["c"]["3"]["1"] == "0"
   end
 
   test "the live route server-side-renders list components", %{port: port} do
