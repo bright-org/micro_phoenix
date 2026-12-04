@@ -127,7 +127,10 @@ defmodule Phoenix.LiveView.WebSocketTest do
 
     assert %{"rendered" => rendered} = response
     assert rendered["0"] == "0"
-    assert Enum.join(rendered["s"]) =~ ~s(<button phx-click="inc">count: )
+    # Full-render "s" is a position into the root "p" statics pool
+    # (upstream maybe_share_template); the statics ride once per render.
+    assert rendered["s"] == 0
+    assert Enum.join(rendered["p"]["0"]) =~ ~s(<button phx-click="inc">count: )
   end
 
   test "an event re-renders and replies with updated dynamics", %{socket: socket} do

@@ -225,16 +225,17 @@ defmodule Phoenix.LiveView.ComponentTest do
     rendered = join(socket, "http://localhost/live/host")
 
     # The component occupies a dynamic slot holding its cid, and its own
-    # subtree lives under "c" (upstream @components pool).
-    assert %{"s" => _statics} = rendered
-    cid = for({_k, v} <- rendered, is_integer(v), do: v)
+    # subtree lives under "c" (upstream @components pool). Statics are
+    # shared: every "s" is a position into the root "p" pool.
+    assert is_integer(rendered["s"])
+    cid = for({k, v} <- rendered, k not in ["s", "p"], is_integer(v), do: v)
     assert cid == [1]
     assert Map.has_key?(rendered, "1")
     assert rendered["0"] == "0"
     assert rendered["1"] == 1
 
     assert %{"c" => %{"1" => subtree}} = rendered
-    assert Enum.join(subtree["s"]) =~ "n: "
+    assert Enum.join(rendered["p"][Integer.to_string(subtree["s"])]) =~ "n: "
     # phx-target=@myself and n are dynamic slots; the myself slot holds the
     # cid string, the n slot holds the component's own mounted state.
     assert subtree["0"] == "1"
@@ -360,6 +361,31 @@ defmodule Phoenix.LiveView.ComponentTest do
     refute Map.has_key?(diff, "s")
   end
 
+  test "identical templates share one statics entry through the p pool", %{socket: socket} do
+    rendered = join(socket, "http://localhost/live/two")
+
+    # Upstream maybe_share_template: full-render "s" values are integer
+    # positions and each distinct statics set rides once under a root "p"
+    # pool attached to the render.
+    assert %{"c" => %{"1" => first, "2" => second}} = rendered
+    assert is_integer(rendered["s"])
+    assert is_integer(first["s"])
+    # The two siblings render the same component template, so both
+    # subtrees reference one shared position...
+    assert first["s"] == second["s"]
+    # ...while the host template keeps its own position.
+    assert rendered["s"] != first["s"]
+
+    pool = rendered["p"]
+
+    assert Enum.sort(Map.keys(pool)) ==
+             Enum.sort([Integer.to_string(rendered["s"]), Integer.to_string(first["s"])])
+
+    assert Enum.join(pool[Integer.to_string(first["s"])]) =~ "n: "
+    # Each position carries its statics exactly once.
+    assert Enum.uniq(Map.values(pool)) == Map.values(pool)
+  end
+
   test "the live route server-side-renders nested and sibling components", %{port: port} do
     {:ok, body} = http_get(port, "/live/nested")
     assert body =~ "n: 0"
@@ -420,6 +446,13 @@ defmodule Phoenix.LiveView.ComponentTest do
     assert Enum.any?(parts, &(is_binary(&1) and &1 =~ "item b"))
     assert rendered["c"]["1"]["1"] == "0"
     assert rendered["c"]["2"]["1"] == "0"
+
+    # Both rows render the same component template, so their subtrees
+    # reference one shared statics position in the root "p" pool
+    # (upstream maybe_share_template) instead of inlining statics.
+    assert is_integer(rendered["c"]["1"]["s"])
+    assert rendered["c"]["1"]["s"] == rendered["c"]["2"]["s"]
+    assert Enum.join(rendered["p"][Integer.to_string(rendered["c"]["1"]["s"])]) =~ "n: "
   end
 
   test "an event targeting a list item diffs only that item's cid", %{socket: socket} do
@@ -460,6 +493,11 @@ defmodule Phoenix.LiveView.ComponentTest do
     assert Map.keys(diff["c"]) == ["3"]
     assert diff["c"]["3"]["1"] == "0"
     refute Map.has_key?(diff, "s")
+
+    # The new subtree's statics match the existing rows', so it ships as a
+    # pool reference under the diff's "p" instead of a second copy.
+    assert is_integer(diff["c"]["3"]["s"])
+    assert Enum.join(diff["p"][Integer.to_string(diff["c"]["3"]["s"])]) =~ "n: "
   end
 
   test "the live route server-side-renders list components", %{port: port} do

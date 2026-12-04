@@ -66,7 +66,7 @@ defmodule Phoenix.LiveView.Channel do
     socket = %{socket | assigns: Map.merge(socket.assigns, %{session_token: token})}
     {wire, pool} = Phoenix.LiveView.Rendered.to_wire(view.render(lv), Phoenix.LiveView.ComponentPool.new())
     socket = put_live(socket, view, lv, wire, pool)
-    {:ok, %{"response" => %{}, "rendered" => wire}, socket}
+    {:ok, %{"response" => %{}, "rendered" => Phoenix.LiveView.Rendered.share_statics(wire)}, socket}
   end
 
   def handle_in("event", %{"event" => event} = payload, socket) do
@@ -145,6 +145,7 @@ defmodule Phoenix.LiveView.Channel do
     pool = pool || Phoenix.LiveView.ComponentPool.new()
     {wire, pool} = Phoenix.LiveView.Rendered.to_wire(view.render(lv), pool)
     diff = build_diff(Map.get(socket.assigns, :rendered), wire)
+    diff = Phoenix.LiveView.Rendered.share_statics(diff)
     socket = put_live(socket, view, lv, wire, pool)
 
     if diff == %{} do
@@ -154,11 +155,11 @@ defmodule Phoenix.LiveView.Channel do
     end
   end
 
-  defp build_diff(nil, wire), do: dynamics_map(wire)
+  defp build_diff(nil, wire), do: Phoenix.LiveView.Rendered.share_statics(wire)
 
   defp build_diff(old, wire) do
     cond do
-      old["s"] != wire["s"] -> dynamics_map(wire)
+      old["s"] != wire["s"] -> wire
       Map.keys(old) != Map.keys(wire) -> dynamics_map(wire)
       true -> diff_rendered(old, wire)
     end
