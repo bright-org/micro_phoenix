@@ -124,4 +124,80 @@ defmodule Phoenix.LiveView.ComponentPool do
   end
 
   def handle_event(nil, _cid, _event, _value), do: :view
+
+  @doc """
+  Drops components no longer referenced by the rendered tree, the equivalent
+  of upstream's mark/sweep GC (`mark_for_deletion_component` at `diff.ex:340`
+  and `delete_component` at `diff.ex:357`). Upstream drives the sweep from
+  client `cids_destroyed` messages (`channel.ex:235`); with our minimal
+  client the sweep runs server-side right after each render, which is
+  observationally equivalent because removed subtrees are never re-referenced
+  without a fresh mount.
+  """
+  def prune(%__MODULE__{} = pool, rendered) do
+    referenced = collect_cids(rendered, %{})
+
+    id_to_cid =
+      pool.id_to_cid
+      |> Enum.filter(fn {_key, cid} -> Map.has_key?(referenced, cid) end)
+      |> Map.new()
+
+    cid_to_socket =
+      pool.cid_to_socket
+      |> Enum.filter(fn {cid, _socket} -> Map.has_key?(referenced, cid) end)
+      |> Map.new()
+
+    %{pool | id_to_cid: id_to_cid, cid_to_socket: cid_to_socket}
+  end
+
+  # The reference set is exact: on the wire `render_dynamic` turns every
+  # non-component dynamic into a binary, so a bare positive integer (a map
+  # value, a list element, or a "c" pool key after parsing) is always a
+  # component slot.
+  defp collect_cids(%{"c" => components} = node, acc) when is_map(components) do
+    acc =
+      Enum.reduce(Map.keys(components), acc, fn
+        cid, acc when is_integer(cid) -> Map.put(acc, cid, true)
+        cid, acc when is_binary(cid) ->
+          case parse_cid(cid) do
+            {:ok, n} -> Map.put(acc, n, true)
+            :error -> acc
+          end
+
+        _key, acc ->
+          acc
+      end)
+
+    acc = Enum.reduce(Map.values(components), acc, &collect_cids/2)
+    collect_children(node, acc)
+  end
+
+  defp collect_cids(node, acc) when is_map(node), do: collect_children(node, acc)
+
+  defp collect_cids(list, acc) when is_list(list) do
+    Enum.reduce(list, acc, fn
+      cid, acc when is_integer(cid) and cid >= 1 -> Map.put(acc, cid, true)
+      child, acc -> collect_cids(child, acc)
+    end)
+  end
+
+  defp collect_cids(cid, acc) when is_integer(cid) and cid >= 1, do: Map.put(acc, cid, true)
+
+  defp collect_cids(_other, acc), do: acc
+
+  defp collect_children(node, acc) do
+    Enum.reduce(Map.values(node), acc, &collect_cids/2)
+  end
+
+  # Same manual digit parse as the channel: Integer.parse/1 is not
+  # guaranteed to resolve on AtomVM.
+  defp parse_cid(text) when is_binary(text), do: parse_digits(text, 0, false)
+  defp parse_cid(_), do: :error
+
+  defp parse_digits(<<>>, acc, true), do: {:ok, acc}
+  defp parse_digits(<<>>, _acc, false), do: :error
+  defp parse_digits(<<digit, rest::binary>>, acc, _seen) when digit in ?0..?9,
+    do: parse_digits(rest, acc * 10 + (digit - ?0), true)
+
+  defp parse_digits(_rest, _acc, _seen), do: :error
 end
