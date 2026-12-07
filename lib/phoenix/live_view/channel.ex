@@ -181,8 +181,85 @@ defmodule Phoenix.LiveView.Channel do
         pool_diff = diff_pools(Map.get(old, "c", %{}), new_pool)
         if pool_diff == %{}, do: acc, else: Map.put(acc, "c", pool_diff)
 
-      {key, value}, acc ->
-        if Map.get(old, key) == value, do: acc, else: Map.put(acc, key, value)
+      {kkey, kvalue}, acc ->
+        case {Map.get(old, kkey), kvalue} do
+          {previous, new} when is_map(previous) and is_map_key(previous, "k") and is_map_key(new, "k") ->
+            # Keyed comprehension slot: per-position element diffs only
+            # (upstream `traverse_keyed`/`process_keyed` emits changed
+            # entries plus `@keyed_count`; unchanged positions are not
+            # resent and positions past the new count are dropped client
+            # side). Our element statics are inferred by cross-element
+            # comparison, so adding or removing rows can move the
+            # static/dynamic boundary; when the element-map shape changes
+            # (or statics differ) the slot is resent whole and the client
+            # replaces it.
+            if previous["s"] != new["s"] or
+                 not keyed_shapes_stable?(Map.fetch!(previous, "k"), Map.fetch!(new, "k")) do
+              Map.put(acc, kkey, kvalue)
+            else
+              keyed = keyed_diff(Map.fetch!(previous, "k"), Map.fetch!(new, "k"))
+              if keyed == %{}, do: acc, else: Map.put(acc, kkey, %{"k" => keyed})
+            end
+
+          {same, same} ->
+            acc
+
+          {_, new} ->
+            Map.put(acc, kkey, new)
+        end
+    end)
+  end
+
+  defp keyed_shapes_stable?(old_keyed, new_keyed) do
+    Enum.all?(new_keyed, fn
+      {"kc", _count} ->
+        true
+
+      {position, new_element} ->
+        case Map.get(old_keyed, position) do
+          nil ->
+            true
+
+          old_element when is_map(old_element) and is_map(new_element) ->
+            Map.keys(old_element) == Map.keys(new_element)
+
+          _old_element ->
+            false
+        end
+    end)
+  end
+
+  defp keyed_diff(old_keyed, new_keyed) do
+    base =
+      if Map.get(old_keyed, "kc") == Map.fetch!(new_keyed, "kc") do
+        %{}
+      else
+        %{"kc" => Map.fetch!(new_keyed, "kc")}
+      end
+
+    Enum.reduce(new_keyed, base, fn
+      {"kc", _count}, acc ->
+        acc
+
+      {position, new_element}, acc ->
+        case Map.get(old_keyed, position) do
+          ^new_element ->
+            acc
+
+          nil ->
+            Map.put(acc, position, new_element)
+
+          old_element when is_map(old_element) and is_map(new_element) ->
+            element_diff =
+              for {slot, value} <- new_element, Map.get(old_element, slot) != value, into: %{} do
+                {slot, value}
+              end
+
+            if element_diff == %{}, do: acc, else: Map.put(acc, position, element_diff)
+
+          _ ->
+            Map.put(acc, position, new_element)
+        end
     end)
   end
 

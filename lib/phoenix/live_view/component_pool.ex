@@ -186,7 +186,15 @@ defmodule Phoenix.LiveView.ComponentPool do
   defp collect_cids(_other, acc), do: acc
 
   defp collect_children(node, acc) do
-    Enum.reduce(Map.values(node), acc, &collect_cids/2)
+    Enum.reduce(node, acc, fn
+      # Keyed-comprehension bookkeeping (count, moved flag), not component
+      # references.
+      {_key, _value} = entry, acc when elem(entry, 0) in ["kc", "km"] ->
+        acc
+
+      {_key, value}, acc ->
+        collect_cids(value, acc)
+    end)
   end
 
   # Same manual digit parse as the channel: Integer.parse/1 is not
