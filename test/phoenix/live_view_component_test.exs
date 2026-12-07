@@ -440,20 +440,21 @@ defmodule Phoenix.LiveView.ComponentTest do
 
     assert Map.keys(rendered["c"]) == ["1", "2"]
 
-    # The comprehension dynamic is a list value with the cids inline and
-    # literal parts between them.
-    list_key = Enum.find(Map.keys(rendered), fn k -> k != "c" and k != "s" and is_list(rendered[k]) end)
+    # The comprehension is a keyed slot: shared element statics under "s"
+    # (pooled) and per-position element dynamics under "k" with "kc".
+    list_key = keyed_slot_key(rendered)
     assert list_key
-    parts = rendered[list_key]
-    idx1 = Enum.find_index(parts, &(&1 == 1))
-    idx2 = Enum.find_index(parts, &(&1 == 2))
-    assert idx1
-    assert idx2
-    assert idx1 < idx2
-    assert Enum.any?(parts, &(is_binary(&1) and &1 =~ "item a"))
-    assert Enum.any?(parts, &(is_binary(&1) and &1 =~ "item b"))
+    slot = rendered[list_key]
+    assert slot["k"]["kc"] == 2
+    assert slot["k"]["0"] == %{"0" => "a", "1" => 1}
+    assert slot["k"]["1"] == %{"0" => "b", "1" => 2}
     assert rendered["c"]["1"]["1"] == "0"
     assert rendered["c"]["2"]["1"] == "0"
+
+    # Element statics are shared through the root "p" pool exactly like
+    # component statics are.
+    assert is_integer(slot["s"])
+    assert Enum.join(rendered["p"][Integer.to_string(slot["s"])]) =~ "item "
 
     # Both rows render the same component template, so their subtrees
     # reference one shared statics position in the root "p" pool
@@ -491,12 +492,13 @@ defmodule Phoenix.LiveView.ComponentTest do
     assert ["1", "3", "lv:/live/list", "phx_reply", %{"status" => "ok", "response" => %{"diff" => diff}}] =
              Jason.decode!(reply)
 
-    # The changed comprehension value is re-sent in full (with the new cid
-    # inline), and only the new component's subtree follows. Existing
-    # components keep their cids and are not re-sent.
-    list_key = Enum.find(Map.keys(diff), fn k -> k != "c" and k != "s" and is_list(diff[k]) end)
+    # Keyed diff: only the new position's element dynamics and the updated
+    # "kc" ship; unchanged positions and the element statics do not. Only
+    # the new component's subtree follows; existing components keep cids.
+    list_key = keyed_slot_key(diff)
     assert list_key
-    assert Enum.member?(diff[list_key], 3)
+    refute Map.has_key?(diff[list_key], "s")
+    assert diff[list_key]["k"] == %{"kc" => 3, "2" => %{"0" => "d", "1" => 3}}
 
     assert Map.keys(diff["c"]) == ["3"]
     assert diff["c"]["3"]["1"] == "0"
@@ -518,16 +520,24 @@ defmodule Phoenix.LiveView.ComponentTest do
     assert ["1", "3", "lv:/live/list", "phx_reply", %{"status" => "ok", "response" => %{"diff" => diff}}] =
              Jason.decode!(reply)
 
-    # The changed comprehension value is re-sent in full: the removed row's
-    # cid is gone from the list value and the surviving row keeps its cid.
-    # Upstream sends no deletion marker — the removed subtree is simply no
-    # longer referenced (pool GC is server-side only, diff.ex:357).
-    list_key = Enum.find(Map.keys(diff), fn k -> k != "c" and k != "s" and is_list(diff[k]) end)
+    # Keyed diff: "kc" drops and positions at or past it are removed
+    # client side (no deletion marker — upstream is the same, diff.ex:357).
+    # Shrinking to one row moves the static/dynamic boundary inside the
+    # element (element statics are inferred by cross-element comparison),
+    # so the shape guard resends the slot whole and the client replaces
+    # it — with a single row the text becomes part of the element
+    # statics. Untouched component subtrees are still not re-sent.
+    list_key = keyed_slot_key(diff)
     assert list_key
-    refute Enum.member?(diff[list_key], 1)
-    assert Enum.member?(diff[list_key], 2)
+    assert diff[list_key]["k"] == %{"kc" => 1, "0" => %{"0" => 2}}
+    slot_statics = diff[list_key]["s"]
+    statics =
+      if is_integer(slot_statics),
+        do: diff["p"][Integer.to_string(slot_statics)],
+        else: slot_statics
+
+    assert Enum.join(statics) =~ "item "
     refute Map.has_key?(diff, "c")
-    refute Map.has_key?(diff, "p")
     refute Map.has_key?(diff, "s")
   end
 
@@ -556,13 +566,19 @@ defmodule Phoenix.LiveView.ComponentTest do
     # mark/sweep equivalent, diff.ex:340/diff.ex:357). Re-adding the same
     # component id therefore takes a fresh cid with a fresh mount, and does
     # not resurrect the bumped state.
-    list_key = Enum.find(Map.keys(diff), fn k -> k != "c" and k != "s" and k != "p" and is_list(diff[k]) end)
+    list_key = keyed_slot_key(diff)
     assert list_key
-    refute Enum.member?(diff[list_key], 1)
-    assert Enum.member?(diff[list_key], 3)
+    # Going through a single-element intermediate changed the element statics
+    # boundary, so the shape guard resends the slot whole on restore. Both
+    # rows get fresh cids (the dropped one never comes back).
+    assert diff[list_key]["k"] == %{
+             "kc" => 2,
+             "0" => %{"0" => "a", "1" => 3},
+             "1" => %{"0" => "b", "1" => 2}
+           }
 
-    assert Map.keys(diff["c"]) == ["3"]
-    assert diff["c"]["3"]["1"] == "0"
+    assert Map.has_key?(diff, "c")
+    refute Map.has_key?(diff["c"], "1")
   end
 
   test "the live route server-side-renders list components", %{port: port} do
@@ -574,6 +590,12 @@ defmodule Phoenix.LiveView.ComponentTest do
     assert pos_a < pos_t1
     assert pos_t1 < pos_b
     assert pos_b < pos_t2
+  end
+
+  defp keyed_slot_key(wire) do
+    Enum.find(Map.keys(wire), fn k ->
+      k != "c" and k != "s" and k != "p" and is_map(wire[k]) and Map.has_key?(wire[k], "k")
+    end)
   end
 
   defp join(socket, url) do
