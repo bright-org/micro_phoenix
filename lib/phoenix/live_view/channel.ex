@@ -4,13 +4,16 @@ defmodule Phoenix.LiveView.Channel do
 
   Wire protocol on top of `Phoenix.Socket.Transport`'s JSON 5-tuple:
 
-    * `phx_join` payload `%{"url" => url, "session" => token (optional)}` →
-      mount + render → reply
-      `%{"response" => %{}, "rendered" => %{"s" => [...], "0" => ...}}`
+    * `phx_join` payload `%{"url" => url, "session" => token?}` → mount +
+      render → reply `%{"response" => %{}, "rendered" => %{"s" => [...], "0" => ...}}`
       (upstream client wire form: `"s"` statics, decimal-string dynamic keys).
-      With a session token, assigns stored from an earlier connection with the
-      same token are merged back onto the mounted socket
-      (`Phoenix.LiveView.SessionStore`), and each update stores them again, so
+      The payload `url` (query included) drives routing and `mount` params,
+      matching upstream's `connect_params.url`; the topic only carries
+      `lv:<pathname>`. With a session token, assigns stored from an earlier
+      connection with the same token are merged back onto the mounted socket,
+      then `handle_params/3` runs with the joined URL's params when the view
+      defines it, so URL-derived state wins. Stored assigns live in
+      `Phoenix.LiveView.SessionStore`, and each update stores them again, so
       state survives reconnects. `mount/3` receives `%{"token" => token}` as
       its session argument.
     * `event` payload `%{"type" => t, "event" => name, "value" => v, "target" => cid (optional)}` →
@@ -26,10 +29,21 @@ defmodule Phoenix.LiveView.Channel do
       changed component's changed dynamics, without `"s"` unless that
       component's statics changed or its cid is new.
       Unchanged re-renders reply `%{"response" => %{}}` (upstream `push_noop`).
+    * `live_patch` payload `%{"url" => url}` → live navigation on the current
+      page. When the URL still resolves to the mounted LiveView,
+      `handle_params/3` runs on the existing socket (no remount) and the
+      reply is the same partial-diff form as `event`. Otherwise the reply is
+      `%{"link_redirect" => true}` (client falls back to navigation).
     * `heartbeat` → `%{}`
   """
 
-  def join("lv:" <> url, params, socket) do
+  def join("lv:" <> topic_url, params, socket) do
+    url =
+      case params do
+        %{"url" => url} when is_binary(url) -> url
+        _ -> topic_url
+      end
+
     router = socket.opts[:router]
     path = extract_path(url)
 
@@ -47,8 +61,9 @@ defmodule Phoenix.LiveView.Channel do
         session = if token, do: %{"token" => token}, else: %{}
 
         case view.mount(mount_params, session, lv_socket) do
-          {:ok, lv} -> finish_join(view, restore_session(lv, token), token, socket)
-          {:ok, lv, _redirect} -> finish_join(view, restore_session(lv, token), token, socket)
+          {:ok, lv} -> finish_join(view, after_restore(view, lv, mount_params, url, token), token, socket)
+          {:ok, lv, _redirect} ->
+            finish_join(view, after_restore(view, lv, mount_params, url, token), token, socket)
           {:stop, _reason} -> {:error, %{reason: "mount_stopped"}}
           {:error, reason} -> {:error, %{reason: "mount_error: #{inspect(reason)}"}}
         end
@@ -128,6 +143,30 @@ defmodule Phoenix.LiveView.Channel do
     do: parse_digits(rest, acc * 10 + (digit - ?0), true)
 
   defp parse_digits(_rest, _acc, _seen), do: :error
+
+  def handle_in("live_patch", %{"url" => url}, socket) do
+    view = Map.get(socket.assigns, :view)
+    lv = Map.get(socket.assigns, :lv)
+    router = socket.opts[:router]
+
+    cond do
+      is_nil(view) or is_nil(lv) ->
+        {:reply, {:error, %{reason: "not_mounted"}}, socket}
+
+      true ->
+        case Phoenix.Router.__live_for__(router, extract_path(url)) do
+          {:ok, ^view, path_params} ->
+            params = Map.merge(query_params(url), normalize_params(path_params))
+            lv = %{lv | origin: url}
+            lv = call_handle_params(view, params, url, lv)
+
+            finish_event(view, lv, socket)
+
+          _other ->
+            {:reply, {:ok, %{"link_redirect" => true}}, socket}
+        end
+    end
+  end
 
   def handle_in("heartbeat", _payload, socket) do
     {:reply, {:ok, %{}}, socket}
@@ -307,6 +346,23 @@ defmodule Phoenix.LiveView.Channel do
     case Phoenix.LiveView.SessionStore.fetch(token) do
       {:ok, assigns} -> %{lv | assigns: Map.merge(lv.assigns, assigns)}
       :miss -> lv
+    end
+  end
+
+  defp after_restore(view, lv, params, url, token) do
+    lv = restore_session(lv, token)
+    call_handle_params(view, params, url, lv)
+  end
+
+  defp call_handle_params(view, params, url, lv) do
+    if function_exported?(view, :handle_params, 3) do
+      case view.handle_params(params, url, lv) do
+        {:noreply, next} -> next
+        {:noreply, next, _opts} -> next
+        _other -> lv
+      end
+    else
+      lv
     end
   end
 

@@ -11,7 +11,8 @@ defmodule Phoenix.LiveView.Plug do
 
   def render(conn, module) do
     socket = %Phoenix.LiveView.Socket{view: module}
-    connect_params = %{"url" => request_url(conn)}
+
+    connect_params = Map.merge(%{"url" => request_url(conn)}, query_params(conn.query_string))
 
     case module.mount(connect_params, conn.params, socket) do
       {:ok, socket} ->
@@ -52,6 +53,19 @@ defmodule Phoenix.LiveView.Plug do
 
   defp timestamp_id do
     Integer.to_string(:erlang.system_time(:millisecond))
+  end
+
+  defp query_params(""), do: %{}
+
+  defp query_params(query) do
+    query
+    |> :binary.split("&")
+    |> Enum.reduce(%{}, fn pair, acc ->
+      case :binary.split(pair, "=") do
+        [key, value] -> Map.put(acc, key, value)
+        [key] -> Map.put(acc, key, "")
+      end
+    end)
   end
 
   defp request_url(conn) do
