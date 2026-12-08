@@ -775,7 +775,7 @@ defmodule Phoenix.Template do
   end
 
   defp convert_attr_expressions(source) do
-    replace_balanced(source, ~r/([\w\-:]+)=\{/, fn key, expr, rest ->
+    replace_balanced(source, ~r/(?<=[\s<])([\w\-:]+)=\{/, fn key, expr, rest ->
       key = String.trim_trailing(key, "=")
       {~s(#{key}="<%= #{attr_expr(expr)} %>"), rest}
     end)
