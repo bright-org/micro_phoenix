@@ -18,7 +18,16 @@ defmodule Phoenix.Component do
   defmacro sigil_H({:<<>>, meta, [string]}, _opts) when is_binary(string) do
     file = __CALLER__.file
     line = meta[:line] || 1
-    compiled = Phoenix.Template.compile_heex_source(string, "#{file}:#{line}")
+
+    compiled =
+      if Module.get_attribute(__CALLER__.module, :__phoenix_live_view__) do
+        quote do
+          var!(assigns) = Phoenix.Template.__assigns_map__(var!(assigns))
+          unquote(Phoenix.Template.compile_rendered_source(string, "#{file}:#{line}"))
+        end
+      else
+        Phoenix.Template.compile_heex_source(string, "#{file}:#{line}")
+      end
 
     quote do
       unquote(compiled)
@@ -36,12 +45,26 @@ defmodule Phoenix.Component do
   def used_input?(%Phoenix.HTML.FormField{}), do: true
   def used_input?(_field), do: false
 
+  def assign(assigns, key, value) when (is_atom(key) or is_binary(key)) and is_struct(assigns) do
+    key = if is_binary(key), do: :erlang.binary_to_existing_atom(key, :utf8), else: key
+
+    if Map.has_key?(assigns, :assigns) do
+      Map.update!(assigns, :assigns, &Map.put(&1, key, value))
+    else
+      raise ArgumentError, "expected an assigns map or a socket with an :assigns field, got: #{inspect(assigns)}"
+    end
+  end
+
   def assign(assigns, key, value) when is_atom(key) do
     Map.put(assigns, key, value)
   end
 
   def assign(assigns, key, value) when is_binary(key) do
     Map.put(assigns, :erlang.binary_to_existing_atom(key, :utf8), value)
+  end
+
+  def assign(assigns, attrs) when is_struct(assigns) and (is_map(attrs) or is_list(attrs)) do
+    Map.update!(assigns, :assigns, &Map.merge(&1, Enum.into(attrs, %{})))
   end
 
   def assign(assigns, attrs) when is_map(attrs) or is_list(attrs) do
@@ -173,6 +196,24 @@ defmodule Phoenix.Component do
          "</a>"
        ]}
     end
+  end
+
+  # HEEx `<.live_component module={Mod} id="x" .../>` compiles to this call
+  # (see Phoenix.Template.wrap_component_call). It returns the same
+  # marker struct as upstream; the LiveView channel replaces it with a cid
+  # and keeps the rendered subtree in the wire's "c" pool.
+  def live_component(assigns) do
+    component = Map.get(assigns, :module)
+
+    if is_nil(component) do
+      raise ArgumentError, "live_component requires a module attribute, e.g. <.live_component module={MyComponent} id=\"x\" />"
+    end
+
+    %Phoenix.LiveView.Component{
+      id: Map.get(assigns, :id) || raise(ArgumentError, "live_component requires an id attribute"),
+      component: component,
+      assigns: Map.delete(assigns, :module)
+    }
   end
 
   def form(assigns) do

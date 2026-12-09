@@ -1,6 +1,15 @@
 defmodule Phoenix.Template do
   @moduledoc false
 
+  def __assigns_map__(%{__struct__: _} = value) do
+    case Map.fetch(value, :assigns) do
+      {:ok, nested} when is_map(nested) -> nested
+      _ -> value
+    end
+  end
+
+  def __assigns_map__(assigns), do: assigns
+
   # AtomVM: struct[field] may not use Access; templates rewrite to this helper.
   # Avoid Phoenix.HTML.Form.fetch/2 — its field_errors/2 uses `for`, which needs elixir_erl_pass.
   def form_field(%Phoenix.HTML.Form{errors: errors} = form, field) when is_atom(field) do
@@ -76,6 +85,12 @@ defmodule Phoenix.Template do
     source
     |> heex_to_eex()
     |> EEx.compile_string(engine: Phoenix.HTML.Engine, line: 1, file: file)
+  end
+
+  def compile_rendered_source(source, file \\ "nofile") when is_binary(source) do
+    source
+    |> heex_to_eex()
+    |> EEx.compile_string(engine: Phoenix.LiveView.RenderedEngine, line: 1, file: file)
   end
 
   def heex_to_eex(source) when is_binary(source) do
@@ -760,7 +775,7 @@ defmodule Phoenix.Template do
   end
 
   defp convert_attr_expressions(source) do
-    replace_balanced(source, ~r/([\w\-:]+)=\{/, fn key, expr, rest ->
+    replace_balanced(source, ~r/(?<=[\s<])([\w\-:]+)=\{/, fn key, expr, rest ->
       key = String.trim_trailing(key, "=")
       {~s(#{key}="<%= #{attr_expr(expr)} %>"), rest}
     end)
