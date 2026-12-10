@@ -147,6 +147,10 @@ defmodule Phoenix.Endpoint.Server do
       _e in Ecto.CastError ->
         _ = socket_send(socket, encode_raw(400, "Bad Request"))
 
+      # Match phoenix_ecto Plug.Exception mapping (Ecto.Query.CastError -> 400).
+      _e in Ecto.Query.CastError ->
+        _ = socket_send(socket, encode_raw(400, "Bad Request"))
+
       e ->
         IO.puts(:stderr, Exception.format(:error, e, __STACKTRACE__))
         _ = socket_send(socket, encode_raw(500, "Internal Server Error"))
