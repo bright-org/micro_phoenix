@@ -62,7 +62,16 @@ defmodule Mix.Tasks.Phoenix.Atomvm.Packbeam do
     Mix.Tasks.Phoenix.Atomvm.CompatBeams.ensure_avm_deps!()
 
     ensure_colocated_stubs!()
-    _ = Mix.Task.rerun("assets.build")
+
+    try do
+      _ = Mix.Task.rerun("assets.build")
+    rescue
+      error ->
+        Mix.shell().info(
+          "warning: assets.build failed (#{Exception.message(error)}); " <>
+            "continuing with existing static assets"
+        )
+    end
 
     case Mix.Task.run("atomvm.packbeam", args) do
       :ok -> repack_request_id!(start)
