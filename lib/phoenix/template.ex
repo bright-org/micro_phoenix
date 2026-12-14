@@ -272,7 +272,7 @@ defmodule Phoenix.Template do
 
   def __attrs__(_), do: {:safe, ""}
 
-  defp js_to_attr(%Phoenix.LiveView.JS{} = js) do
+  defp js_to_attr(js) when is_struct(js, Phoenix.LiveView.JS) do
     js
     |> Phoenix.HTML.Safe.to_iodata()
     |> IO.iodata_to_binary()
