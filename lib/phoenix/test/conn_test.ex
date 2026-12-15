@@ -158,7 +158,11 @@ defmodule Phoenix.ConnTest do
           if no_results_error?(e) do
             {404, Exception.message(e)}
           else
-            reraise e, __STACKTRACE__
+            if cast_error?(e) do
+              {400, Exception.message(e)}
+            else
+              reraise e, __STACKTRACE__
+            end
           end
       end
 
@@ -173,6 +177,10 @@ defmodule Phoenix.ConnTest do
     |> Module.split()
     |> List.last()
     |> Kernel.==("NoResultsError")
+  end
+
+  defp cast_error?(e) do
+    e.__struct__ in [Ecto.CastError, Ecto.Query.CastError]
   end
 
   defp recycle_if_needed(%Plug.Conn{state: :unset} = conn), do: conn

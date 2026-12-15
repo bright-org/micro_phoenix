@@ -33,6 +33,9 @@ defmodule Phoenix.MicroBridge do
     _e in [Ecto.CastError] ->
       {:error, 400}
 
+    _e in [Ecto.Query.CastError] ->
+      {:error, 400}
+
     e ->
       IO.puts(:stderr, Exception.format(:error, e, __STACKTRACE__))
       {:error, 500}

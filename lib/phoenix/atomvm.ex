@@ -283,6 +283,9 @@ defmodule Phoenix.AtomVM do
         _e in Ecto.CastError ->
           http_error(400, "Bad Request")
 
+        _e in Ecto.Query.CastError ->
+          http_error(400, "Bad Request")
+
         e ->
           :erlang.display({:handle_client_error, e, __STACKTRACE__})
 

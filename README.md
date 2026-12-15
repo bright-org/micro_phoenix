@@ -1,90 +1,108 @@
 # MicroPhoenix
 
-AtomVM上で動くElixir製HTTPサーバー。`:socket` ベースで外部ライブラリ不要。
-静的HTML配信 + REST API対応。
-ルーティングは利用側アプリから注入します。
+A minimal Elixir implementation of Phoenix that runs on
+[AtomVM](https://github.com/atomvm/AtomVM). It is built on a `:socket`-based
+HTTP server with no external dependencies, and serves static HTML plus REST
+APIs.
 
-## 構成
+LiveView support is split out into a separate package,
+[`micro_phoenix_live_view`](https://github.com/bright-org/micro_phoenix_live_view).
+
+Routing is supplied by the application that depends on this library.
+
+## Layout
 
 ```
 lib/
-  micro_phoenix.ex              # エントリーポイントとサーバー起動
+  micro_phoenix.ex              # Entry point; starts the HTTP server
   micro_phoenix/
-    application.ex              # Supervisor起動
-    registry.ex                 # Router登録
-    request.ex                  # HTTP リクエストパーサー
-    response.ex                 # HTTP レスポンスビルダー
-    static.ex                   # 静的ファイル応答
+    application.ex               # Supervisor startup
+    registry.ex                  # Router registration
+    request.ex                   # HTTP request parser
+    response.ex                  # HTTP response builder
+    static.ex                    # Static file responses
+  phoenix/                       # Phoenix-compatible layer
+    endpoint.ex                  # Phoenix.Endpoint
+    router.ex                    # Phoenix.Router
+    controller.ex                # Phoenix.Controller
+    template.ex                  # HEEx template rendering
+    socket.ex                    # Phoenix.Socket
+    ...
 priv/
   www/
-    index.html                  # アプリ側で使う例
+    index.html                   # Example page for the consuming app
 mix.exs
 ```
 
-## セットアップ
+## Setup
 
-### 1. AtomVM のインストール（ソースビルド）
+### 1. Install AtomVM (build from source)
 
 ```bash
-it clone https://github.com/atomvm/AtomVM.git
+git clone https://github.com/atomvm/AtomVM.git
 cd AtomVM && mkdir build && cd build
 cmake .. && make -j4
 sudo make install
 ```
 
-確認:
+Check:
 
 ```bash
 atomvm -v
 ```
 
-### 2. 依存関係を取得する
+### 2. Fetch dependencies
 
 ```bash
 mix deps.get
 ```
 
-### 3. AtomVM 向けチェックを行う
+### 3. Run AtomVM compatibility checks
 
 ```bash
 mix atomvm.check
 ```
 
-`Supervisor.start_link/2` は古いAtomVMでは `mix atomvm.check` で警告対象になることがありますが、`micro_phoenix` は Supervisor 構成を前提にしています。
+Older AtomVM builds may flag `Supervisor.start_link/2` in `mix atomvm.check`,
+but `micro_phoenix` relies on a Supervisor-based setup.
 
-### 4. AVM を生成する
+### 4. Build the AVM
 
 ```bash
 mix atomvm.packbeam
 ```
 
-`micro_phoenix.avm` が生成されます。
+This produces `micro_phoenix.avm`.
 
-### 5. 利用側アプリで Router を登録する
+### 5. Register a router in the consuming app
 
-`micro_phoenix` 自体は HTML や API のルーティングを持たず、アプリ側の起動処理で Router を登録します。`micro_phoenix` は dependency として起動され、`MicroPhoenix.Application` が `children = [MicroPhoenix]` で HTTP サーバーを supervision tree に載せます。
+`micro_phoenix` has no routing of its own for HTML or API requests — the
+consuming app registers its router at startup. `micro_phoenix` runs as a
+dependency, and `MicroPhoenix.Application` adds the HTTP server to the
+supervision tree via `children = [MicroPhoenix]`.
 
-`MicroPhoenix.Registry.register_router/1` は関数を保持し、HTTP サーバーはリクエスト受信時にその関数を呼び出します。
+`MicroPhoenix.Registry.register_router/1` stores a function, and the HTTP
+server calls it for each incoming request.
 
-### 6. AtomVM で起動する
+### 6. Run on AtomVM
 
-標準ライブラリ `atomvmlib.avm` を一緒に渡して起動します。
+Pass the standard library AVM, `atomvmlib.avm`, alongside the app:
 
 ```bash
 atomvm /tmp/AtomVM/build/libs/atomvmlib.avm micro_phoenix.avm
 ```
 
-起動後は `http://localhost:8080/` を開きます。
+Then open `http://localhost:8080/`.
 
-## 開発時の確認
+## Development checks
 
-ローカルの Elixir でコンパイル確認:
+Compile with the host Elixir:
 
 ```bash
 mix compile
 ```
 
-AtomVM 向け成果物の生成確認:
+Check AtomVM build output:
 
 ```bash
 mix atomvm.check
@@ -92,9 +110,10 @@ mix atomvm.packbeam
 ls -l *.avm
 ```
 
-## ライブラリ利用
+## Using it as a library
 
-`micro_phoenix` は HTTP サーバーライブラリとして使い、アプリ側が独自 Router を定義します。
+`micro_phoenix` is used as an HTTP server library; the consuming app defines
+its own router.
 
 ```elixir
 defmodule MyApp.Router do
@@ -114,15 +133,17 @@ defmodule MyApp.Router do
 end
 ```
 
-アプリ側では、起動時に Router 関数を MicroPhoenix.Registry.register_router/1 で登録します。
+The app registers its router function at startup with
+`MicroPhoenix.Registry.register_router/1`:
 
 ```elixir
 MicroPhoenix.Registry.register_router(&MyApp.Router.route/1)
 ```
 
-なお、AtomVM 上で `priv/www/index.html` を返す場合はAtomVM未定義の `File.read!/1` ではなく `:atomvm.read_priv/2` を使います。
+To serve `priv/www/index.html` on AtomVM, use `:atomvm.read_priv/2` instead
+of `File.read!/1`, which AtomVM does not implement.
 
-外部アプリの `Application.start/2` での想定は次の形です。
+A typical `Application.start/2` in a consuming app looks like this:
 
 ```elixir
 defmodule MicroScaffoldExample.Application do
@@ -141,7 +162,11 @@ defmodule MicroScaffoldExample.Application do
 end
 ```
 
-## 参考
+See [`micro_scaffold_example`](https://github.com/bright-org/micro_scaffold_example)
+for a complete sample app.
+
+## See also
 
 - [AtomVM](https://github.com/atomvm/AtomVM)
 - [ExAtomVM](https://github.com/atomvm/ExAtomVM)
+- [micro_phoenix_live_view](https://github.com/bright-org/micro_phoenix_live_view)
