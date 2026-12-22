@@ -357,7 +357,10 @@ defmodule Mix.Tasks.Phoenix.Atomvm.CompatBeams do
       def list_handlers(_event), do: []
 
       def span(_event, _metadata, fun) when is_function(fun, 0) do
-        fun.()
+        case fun.() do
+          {result, _extra_metadata} -> result
+          other -> other
+        end
       end
     end
     """)
