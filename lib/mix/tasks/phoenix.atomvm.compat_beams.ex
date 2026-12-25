@@ -91,6 +91,9 @@ defmodule Mix.Tasks.Phoenix.Atomvm.CompatBeams do
       unless String.contains?(source, call), do: Mix.raise("missing #{call} in #{source_path}")
     end
 
+    pattern_call = ~S[:binary.compile_pattern("&")]
+    unless String.contains?(source, pattern_call), do: Mix.raise("missing #{pattern_call} in #{source_path}")
+
     build_dir =
       Path.join(Mix.Project.build_path(), "plug_conn_query_#{System.unique_integer([:positive])}")
 
@@ -103,6 +106,7 @@ defmodule Mix.Tasks.Phoenix.Atomvm.CompatBeams do
         source
         |> String.replace("URI.decode_www_form(", "AtomVM.URI.decode_www_form(")
         |> String.replace("URI.encode_www_form(", "AtomVM.URI.encode_www_form(")
+        |> String.replace(~S[:binary.compile_pattern("&")], ~S["&"])
 
       File.write!(patched_path, source)
 
@@ -357,7 +361,10 @@ defmodule Mix.Tasks.Phoenix.Atomvm.CompatBeams do
       def list_handlers(_event), do: []
 
       def span(_event, _metadata, fun) when is_function(fun, 0) do
-        fun.()
+        case fun.() do
+          {result, _extra_metadata} -> result
+          other -> other
+        end
       end
     end
     """)
@@ -745,6 +752,24 @@ defmodule Mix.Tasks.Phoenix.Atomvm.CompatBeams do
           # Prefer :lists.sort/2 over :lists.keysort/2 (ExAtomVM may warn on keysort).
           sorted = :lists.sort(fn {a, _}, {b, _} -> a <= b end, mapped)
           Enum.map(sorted, fn {_key, entry} -> entry end)
+        end
+
+        @doc false
+        @spec concat(t, t) :: list
+        def concat(enumerable1, enumerable2) when is_list(enumerable1) and is_list(enumerable2) do
+          :lists.append(enumerable1, enumerable2)
+        end
+
+        def concat(enumerable1, enumerable2) do
+          :lists.append(to_list(enumerable1), to_list(enumerable2))
+        end
+
+        @doc false
+        @spec concat([t]) :: list
+        def concat(enumerables) do
+          reduce(enumerables, [], fn enumerable, acc ->
+            :lists.append(acc, to_list(enumerable))
+          end)
         end
       """
 
